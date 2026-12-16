@@ -20,6 +20,9 @@ if [ "$1" = test ]; then
  trap 'pg_ctl -D "$data" -m fast -w stop && rm -rf "$dir"' EXIT
  export TABLET_TEST_DATABASE_URL="$TABLET_DATABASE_URL"
  go test -count=1 -race -tags sdk -v ./...
+elif [ "${AUTH_MODE:-}" = forward_auth ]; then
+ echo "$TABLET_PUBLIC_ORIGIN/ — Authelia"
+ exec "$dir/server"
 else
  if [ ! -s "$dir/admin-token" ]; then openssl rand -hex 32 > "$dir/admin-token"; fi
  TABLET_ADMIN_TOKEN=$(cat "$dir/admin-token")

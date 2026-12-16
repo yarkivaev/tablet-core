@@ -1,5 +1,6 @@
 const el = (id) => document.getElementById(id);
 const route = "/v1/admin/devices";
+const sso = document.documentElement.dataset.auth === "forward_auth";
 let key = "";
 let editing = false;
 let generation = 0;
@@ -14,11 +15,19 @@ async function request(path, method = "GET", body) {
   const result = await fetch(route + path, {
     method,
     headers: {
-      Authorization: "Bearer " + key,
+      ...(sso ? {"X-Tablet-Request":"admin"} : {Authorization:"Bearer "+key}),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
   });
+  if (sso && (result.status === 401 || result.status === 403)) {
+    el("devices").replaceChildren();
+    el("registry").hidden = true;
+    el("editor").close();
+    el("login").hidden = false;
+    if(result.status===401) location.replace("/");
+    throw new Error("Доступ к реестру запрещён. Проверьте права и обновите страницу.");
+  }
   if (result.status === 401) {
     logout();
     throw new Error("Ключ не принят. Проверьте его и повторите вход.");
@@ -105,7 +114,7 @@ function message(error) {
     : error.message;
 }
 async function refresh() {
-  if (!key) return;
+  if (!sso && !key) return;
   const current = ++generation;
   try {
     const data = await request("");
@@ -129,7 +138,8 @@ el("login").onsubmit = (e) => {
   el("token").value = "";
   refresh();
 };
-el("logout").onclick = logout;
+el("logout").onclick = sso ? () => location.assign("/auth/logout") : logout;
+if (sso) refresh();
 el("add").onclick = () => edit();
 el("cancel").onclick = () => el("editor").close();
 async function change(remove) {

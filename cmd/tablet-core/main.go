@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"log/slog"
@@ -26,12 +27,14 @@ type configuration struct {
 }
 type registry struct {
 	admin string
+	proxy *forwardAuth
 	db    *sql.DB
 	now   func() time.Time
 }
 
 //go:embed web/*
 var assets embed.FS
+var home = template.Must(template.ParseFS(assets, "web/index.html"))
 
 func secret(size int) string {
 	b := make([]byte, size)
@@ -61,11 +64,22 @@ func reply(w http.ResponseWriter, status int, v any) {
 func (s *registry) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		user := ""
+		if s.proxy != nil {
+			if !s.authorized(w, r) {
+				return
+			}
+			user = single(r, "Remote-User")
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		data, _ := assets.ReadFile("web/index.html")
-		w.Write(data)
+		if err := home.Execute(w, user); err != nil {
+			log.Print(err)
+		}
 	})
-	mux.Handle("GET /web/", http.FileServer(http.FS(assets)))
+	files := http.FileServer(http.FS(assets))
+	for _, file := range []string{"app.js", "style.css", "icon.svg"} {
+		mux.Handle("GET /web/"+file, files)
+	}
 	mux.HandleFunc("GET /v1/admin/devices", s.list)
 	mux.HandleFunc("POST /v1/enroll", s.enroll)
 	mux.HandleFunc("PUT /v1/admin/devices/{id}", s.assign)
@@ -115,13 +129,6 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 201, map[string]string{"token": token, "code": code})
-}
-func (s *registry) authorized(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("Authorization") != "Bearer "+s.admin {
-		http.Error(w, "unauthorized", 401)
-		return false
-	}
-	return true
 }
 func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
@@ -215,7 +222,11 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, cfg)
 }
 func (s *registry) metrics(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(w, r) {
+	token := s.admin
+	if s.proxy != nil {
+		token = s.proxy.metrics
+	}
+	if !bearer(w, r, token) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -240,9 +251,9 @@ func bit(b bool) int {
 	return 0
 }
 func main() {
-	admin := os.Getenv("TABLET_ADMIN_TOKEN")
-	if len(admin) < 32 {
-		log.Fatal("set TABLET_ADMIN_TOKEN to a random secret of at least 32 characters")
+	s := &registry{now: time.Now}
+	if err := s.configureAuth(); err != nil {
+		log.Fatal(err)
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	dsn := os.Getenv("TABLET_DATABASE_URL")
@@ -254,7 +265,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	s := &registry{admin: admin, db: db, now: time.Now}
+	s.db = db
 	server := http.Server{Addr: "127.0.0.1:8787", Handler: s.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

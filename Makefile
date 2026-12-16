@@ -8,8 +8,16 @@ test-fast:
 run:
 	go run ./cmd/tablet-core
 
-.PHONY: dev stop-db
-dev:
+.PHONY: dev dev-token stop-db
+.local/authelia:
+	bash scripts/build-authelia.sh
+
+dev: .local/authelia
+	go build -o .local/server ./cmd/tablet-core
+	bash scripts/sso-local.sh
+	bash scripts/run-sso.sh
+
+dev-token:
 	go build -o .local/server ./cmd/tablet-core
 	bash scripts/postgres.sh dev
 
@@ -18,7 +26,6 @@ stop-db:
 
 .PHONY: admin
 admin:
-	@test -s .local/admin-token || { echo "Start make dev first"; exit 1; }
-	@pbcopy < .local/admin-token
-	@echo "Admin key copied to clipboard. Paste it into the login form."
-	@open http://127.0.0.1:8787/
+	@test -s .local/admin-password || { echo "Start make dev first"; exit 1; }
+	@echo "Local Authelia account: admin. Password in .local/admin-password"
+	@open https://tablet.localhost:9443/

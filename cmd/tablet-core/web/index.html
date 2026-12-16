@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-auth="{{if .}}forward_auth{{else}}token{{end}}">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Планшеты · Tablet Core</title>
@@ -9,10 +9,11 @@
   <header>
     <div>
       <b><i aria-hidden="true"></i>Tablet Core</b
-      ><button id="logout" hidden>Выйти</button>
+      >{{if .}}<span>{{.}}</span>{{end}}<button id="logout" hidden>Выйти</button>
     </div>
   </header>
   <main>
+    {{if .}}<div id="login" role="status"><p id="authError">Загрузка реестра…</p></div>{{else}}
     <form id="login" class="panel">
       <h1>Вход в реестр</h1>
       <label
@@ -25,6 +26,7 @@
       <p role="alert" id="authError"></p>
       <button class="primary">Войти</button>
     </form>
+    {{end}}
     <section id="registry" hidden>
       <div class="line">
         <h1>Планшеты</h1>

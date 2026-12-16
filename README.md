@@ -13,9 +13,19 @@ make dev
 
 The tests create a temporary private PostgreSQL cluster, exercise the registry and run [a Java client](examples/Smoke.java). Keep the example's administrator logic outside the tablet app.
 
-`make dev` runs the server at [127.0.0.1:8787](http://127.0.0.1:8787/) and manages a persistent cluster under `.local/pg`. PostgreSQL only listens on a private Unix socket. Keep the checkout on a private filesystem. In a second terminal on macOS run `make admin` to copy the administrator key to the clipboard and open the browser. Paste the key to sign in. On other platforms use the key from `.local/admin-token`. Reloading the page ends the browser session. Stop the foreground server with Ctrl+C and run `make stop-db` to stop PostgreSQL. Restart with `make dev` to reuse assignments.
+### Local Authelia login
 
-For an existing database, set `TABLET_DATABASE_URL` to a PostgreSQL DSN for a dedicated database and `TABLET_ADMIN_TOKEN` to a random secret of at least 32 characters, then run `make run`. The server creates `tablet_installations` on startup.
+On macOS, `make dev` starts native PostgreSQL, the registry, Authelia and Nginx. It requires Git, curl, nginx with auth_request, htpasswd, mkcert with an already trusted development CA and a browser that resolves tablet.localhost to loopback. The initial build downloads pinned Authelia sources and web assets and may download a newer Go toolchain. PostgreSQL uses a private Unix socket under `.local`. Keep this directory private. Stop the foreground processes with Ctrl+C and run `make stop-db` to stop PostgreSQL. Restarting preserves assignments.
+
+Open [Tablet Core](https://tablet.localhost:9443/) or run `make admin` in a second terminal. The local Authelia user `admin` belongs to `tablet-admins`. Its generated password is in `.local/admin-password`. The user `viewer` has no registry permissions. Its password is in `.local/viewer-password`. These local accounts are independent of any corporate identity provider. Use [/auth/logout](https://tablet.localhost:9443/auth/logout) to end either session.
+
+### Trusted proxy integration
+
+Set `AUTH_MODE=forward_auth`, `ADMIN_GROUP`, `TABLET_PUBLIC_ORIGIN` (HTTPS origin without trailing slash), `TABLET_PROXY_SECRET` (random, at least 32 characters) and `TABLET_DATABASE_URL`. The server listens on loopback. Use a dedicated admin origin with the portal mounted under `/auth/`. The [Nginx example](deploy/nginx.conf) uses Authelia's auth-request endpoint. Configure the TLS virtual host to accept only the expected host. The private proxy-secret.conf include supplies X-Tablet-Proxy-Secret to the registry. Never expose it to browsers. The proxy discards incoming identity headers and sets Remote-User and Remote-Groups from the authorization response. The registry checks exact group membership on every admin call and requires the configured origin and X-Tablet-Request header for writes. A separate `TABLET_METRICS_TOKEN` enables loopback monitoring. Leaving it unset disables scraping.
+
+For isolated development without SSO, `make dev-token` explicitly runs the original loopback token UI at http://127.0.0.1:8787/ using `.local/admin-token`. Stop the SSO stack first. This key cannot authorize administration in forward_auth mode.
+
+For an existing database, set `TABLET_DATABASE_URL` to a PostgreSQL DSN for a dedicated database, configure authentication as above, then run `make run`. The server creates `tablet_installations` on startup.
 
 ## Pair a tablet
 
@@ -26,7 +36,7 @@ For an existing database, set `TABLET_DATABASE_URL` to a PostgreSQL DSN for a de
 
 ## Protocol
 
-Use JSON and an Authorization header with a Bearer token. The server returns a per-installation token during enrollment. Only the local administrator uses TABLET_ADMIN_TOKEN.
+The tablet receives its own bearer token during enrollment. Browser administration uses the Authelia session through Nginx.
 
 | Request | Caller | Behavior |
 | --- | --- | --- |
@@ -36,7 +46,7 @@ Use JSON and an Authorization header with a Bearer token. The server returns a p
 | PUT /v1/admin/devices/demo-1 | Admin | Send `{"code":"<displayed-code>","profile":"line-a"}` to approve. Omit code to change an assigned profile. |
 | POST /v1/heartbeat | Installation | Send `{"screen":"overview","responsive":true,"action":"opened"}`. Action is optional. Returns current configuration. |
 | DELETE /v1/admin/devices/demo-1 | Admin | Invalidates the installation token and removes the device. |
-| GET /metrics | Admin | Returns Prometheus text metrics for assigned devices. |
+| GET /metrics | Monitoring | Returns Prometheus text metrics for assigned devices. |
 
 Use a small fixed vocabulary for screen and action names. Never send typed input, identifiers of people, passwords or free-form logs. Action events go to stdout as JSON. After 90 seconds without a heartbeat the online metric becomes zero and stale screen and responsiveness samples disappear.
 
@@ -46,4 +56,4 @@ The host calls the [Java transport](sdk/src/main/java/io/github/yarkivaev/tablet
 
 ## Scope
 
-This loopback development server stores hashed installation credentials and pairing codes in PostgreSQL. Pending registrations expire after five minutes and are capped at 256. The local administrator key also grants access to metrics. Production deployment still needs individual admin identities, separate monitoring credentials, TLS, rate limiting, device-bound credentials and audited changes. The service emits JSON events on stdout and exposes Prometheus metrics. No external collector is required for the demo.
+This loopback development server stores hashed installation credentials and pairing codes in PostgreSQL. Pending registrations expire after five minutes and are capped at 256. The local Authelia demo uses synthetic accounts and a private device endpoint. Before production deployment, configure the real identity provider, device TLS, rate limits, credential storage and audited changes.
