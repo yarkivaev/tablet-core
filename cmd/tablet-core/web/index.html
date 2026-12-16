@@ -3,9 +3,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Планшеты · Tablet Core</title>
-  <link rel="icon" href="/web/icon.svg" />
-  <link rel="stylesheet" href="/web/style.css" />
-  <script defer src="/web/app.js"></script>
+  <link rel="icon" href="./web/icon.svg" />
+  <link rel="stylesheet" href="./web/style.css" />
+  <script defer src="./web/app.js"></script>
   <header>
     <div>
       <b><i aria-hidden="true"></i>Tablet Core</b
@@ -40,7 +40,7 @@
           <thead>
             <tr>
               <th>Устройство</th>
-              <th>Рабочее место</th>
+              <th>Назначение</th>
               <th>Связь</th>
               <th>Экран</th>
               <th>Последний сигнал</th>
@@ -81,13 +81,24 @@
           title="Начните с маленькой латинской буквы. Можно использовать цифры, дефис, точку и подчёркивание."
       /></label>
       <label
-        >Рабочее место<input
+        >Приложение<select id="app">
+        <option value="fact">Оперативный контроль</option>
+        <option value="scada">SCADA</option>
+      </select></label>
+      <label><span id="assignment">Рабочее место</span><input
           id="place"
           required
           pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}"
           placeholder="OTC-1"
           title="До 40 знаков. Латинские буквы, цифры, дефис, точка и подчёркивание."
       /></label>
+      <div id="hmi" hidden>
+        <label>Сервер HMI<select id="server"></select></label>
+        <label>Ориентация<select id="orientation"><option value="landscape">Альбомная</option><option value="portrait">Книжная</option></select></label>
+        <label><input type="checkbox" id="awake"> Не выключать экран</label>
+        <label><input type="checkbox" id="kiosk"> Режим киоска, если разрешён MDM</label>
+      </div>
+      <label>Интервал связи, секунд<input type="number" id="interval" min="3" max="60" required></label>
       <p class="hint" id="note"></p>
       <p role="alert" id="error"></p>
       <div class="actions">

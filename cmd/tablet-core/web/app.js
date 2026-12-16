@@ -1,10 +1,14 @@
 const el = (id) => document.getElementById(id);
-const route = "/v1/admin/devices";
+const route = "./v1/admin/devices";
 const sso = document.documentElement.dataset.auth === "forward_auth";
 let key = "";
 let editing = false;
 let generation = 0;
 const screens = {
+  hmi: "Экран машины",
+  loading: "Загрузка HMI",
+  offline: "Нет связи с HMI",
+  "invalid-machine": "Неизвестная машина",
   login: "Вход",
   settings: "Настройки",
   auth: "Авторизация",
@@ -25,7 +29,7 @@ async function request(path, method = "GET", body) {
     el("registry").hidden = true;
     el("editor").close();
     el("login").hidden = false;
-    if(result.status===401) location.replace("/");
+    if(result.status===401) location.replace("./");
     throw new Error("Доступ к реестру запрещён. Проверьте права и обновите страницу.");
   }
   if (result.status === 401) {
@@ -55,6 +59,13 @@ function logout() {
   el("devices").replaceChildren();
   el("token").focus();
 }
+function fields() {
+  const scada = el("app").value === "scada";
+  el("hmi").hidden = !scada;
+  el("assignment").textContent = scada ? "Код машины" : "Рабочее место";
+  el("place").placeholder = scada ? "cm7" : "OTC-1";
+}
+el("app").onchange = fields;
 function edit(device) {
   editing = !!device;
   el("heading").textContent = editing
@@ -67,6 +78,15 @@ function edit(device) {
   el("device").value = device?.device ?? "";
   el("device").readOnly = editing;
   el("place").value = device?.profile ?? "";
+  el("app").value = device?.app || "fact";
+  el("app").disabled = editing;
+  const options = device?.options || {};
+  el("interval").value = options.interval || 8;
+  el("server").value = options.server || el("server").options[0]?.value || "";
+  el("orientation").value = options.orientation || "landscape";
+  el("awake").checked = !options.sleep;
+  el("kiosk").checked = options.orientation ? options.kiosk : true;
+  fields();
   el("remove").hidden = !editing;
   el("note").textContent = editing
     ? "При активной сессии новое назначение может примениться после выхода оператора."
@@ -75,6 +95,9 @@ function edit(device) {
   el(editing ? "place" : "code").focus();
 }
 function render(data) {
+  if (!el("editor").open) {
+    el("server").replaceChildren(...data.origins.map(url => new Option(url, url)));
+  }
   el("counts").textContent =
     "В сети " +
     data.devices.filter((d) => d.online).length +
@@ -89,7 +112,8 @@ function render(data) {
     const row = el("devices").insertRow();
     const values = [
       d.device,
-      d.profile,
+      (d.app === "scada" ? "SCADA" : "ОК") + " · " + d.profile +
+        (d.applied === d.revision ? " ✓ v" : " · ожидает v") + d.revision,
       d.online ? "В сети" : "Нет связи",
       d.online ? (screens[d.screen] ?? d.screen) : "—",
       d.last ? new Date(d.last).toLocaleString("ru-RU") : "Ещё не было",
@@ -151,7 +175,13 @@ async function change(remove) {
     )
   )
     return;
-  const data = { profile: el("place").value };
+  const app = el("app").value;
+  const options = {interval: Number(el("interval").value)};
+  if (app === "scada") Object.assign(options, {
+    server: el("server").value, orientation: el("orientation").value,
+    sleep: !el("awake").checked, kiosk: el("kiosk").checked,
+  });
+  const data = { app, options, profile: el("place").value };
   if (!editing) {
     data.code = el("code").value.replace(/\s/g, "");
     if (!/^[a-f0-9]{12}$/i.test(data.code)) {

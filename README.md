@@ -57,3 +57,9 @@ The host calls the [Java transport](sdk/src/main/java/io/github/yarkivaev/tablet
 ## Scope
 
 This loopback development server stores hashed installation credentials and pairing codes in PostgreSQL. Pending registrations expire after five minutes and are capped at 256. The local Authelia demo uses synthetic accounts and a private device endpoint. Before production deployment, configure the real identity provider, device TLS, rate limits, credential storage and audited changes.
+
+### Android and central deployment
+
+The dependency-free Android adapter lives in android/TabletRegistry.java. Both applications vendor the same source and send X-Tablet-App during enrollment (fact or scada). The application is bound to the pairing code. A profile is the workplace or machine ID. The next heartbeat acknowledges the revision applied on the device. An active operator can defer a new workplace until logout. SCADA only opens machines compiled from the HMI DSL and a server chosen from TABLET_HMI_ORIGINS. Kiosk operation requires device-owner policy. Unknown machines are blocked.
+
+With a green main commit, run deploy/central.sh using Go, GitHub CLI, glab, kubectl and crane on PATH. It uploads the Linux executable as an OCI layer to the private registry, pins its digest, provisions a retained PostgreSQL volume and generates separate credentials once. No runtime or cluster credentials are bundled. Use the existing central context. The gateway at /tablets/ checks the session with Authelia on each admin request and accepts only the admins group. API clients use /tablets/v1/. The metrics endpoint requires the distinct metrics bearer token. For rollback use kubectl --context central -n scada-prod-apps rollout undo deployment/tablet-core, or remove the new ingress on first deployment. Retain the PVC and Secret. Back up PostgreSQL before relying on it for production assignments.

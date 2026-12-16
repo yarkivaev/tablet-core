@@ -23,7 +23,11 @@ const schema = `CREATE TABLE IF NOT EXISTS tablet_installations (
  responsive boolean NOT NULL DEFAULT false,
  CHECK ((device IS NULL AND code_hash IS NOT NULL AND profile IS NULL)
  OR (device IS NOT NULL AND code_hash IS NULL AND profile IS NOT NULL))
-)`
+);
+ALTER TABLE tablet_installations
+ ADD COLUMN IF NOT EXISTS app text NOT NULL DEFAULT 'fact',
+ ADD COLUMN IF NOT EXISTS options jsonb NOT NULL DEFAULT '{}',
+ ADD COLUMN IF NOT EXISTS applied integer NOT NULL DEFAULT 0`
 
 func openDB(dsn string) (*sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
@@ -66,7 +70,7 @@ type installation struct {
 }
 
 func (s *registry) snapshot(r *http.Request) ([]installation, error) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT device,profile,revision,last_seen,screen,responsive
+	rows, err := s.db.QueryContext(r.Context(), `SELECT device,profile,revision,app,options,applied,last_seen,screen,responsive
  FROM tablet_installations WHERE device IS NOT NULL ORDER BY device`)
 	if err != nil {
 		return nil, err
@@ -75,7 +79,7 @@ func (s *registry) snapshot(r *http.Request) ([]installation, error) {
 	out := []installation{}
 	for rows.Next() {
 		var d installation
-		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.Last, &d.Screen, &d.Responsive); err != nil {
+		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.App, &d.Options, &d.Applied, &d.Last, &d.Screen, &d.Responsive); err != nil {
 			return nil, err
 		}
 		d.Online = d.Last != nil && s.now().Sub(*d.Last) < 90*time.Second
@@ -99,5 +103,5 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	reply(w, 200, map[string]any{"devices": devices, "pending": pending})
+	reply(w, 200, map[string]any{"devices": devices, "origins": hmiOrigins(), "pending": pending})
 }

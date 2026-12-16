@@ -24,7 +24,7 @@ jobs:
         run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
       - name: Check shell scripts and browser code
         run: |
-          for script in scripts/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh deploy/*.sh; do bash -n "$script"; done
           node --check cmd/tablet-core/web/app.js
       - name: Test the registry, authorization and Java client
         run: make test-fast

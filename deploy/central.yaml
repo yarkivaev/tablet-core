@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: tablet-core-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: topolvm-retain
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tablet-core}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: tablet-core}}
+  template:
+    metadata: {labels: {app: tablet-core}}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: gitlab-registry}]
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: tablet-core-data}
+      containers:
+        - name: postgres
+          image: registry.scada.svsokol.ru/infra/gitlab-ci-templates/postgres:16-alpine
+          args: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=25"]
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pg}
+            - {name: POSTGRES_DB, value: tablets}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: tablet-core, key: password}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, tablets]}
+          resources:
+            requests: {cpu: 25m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+        - name: registry
+          image: TABLET_IMAGE
+          command: [/registry]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports: [{containerPort: 8787}]
+          env:
+            - {name: AUTH_MODE, value: forward_auth}
+            - {name: TABLET_HMI_ORIGINS, value: "http://192.168.5.97:30080"}
+            - {name: ADMIN_GROUP, value: admins}
+            - {name: TABLET_PUBLIC_ORIGIN, value: "https://scada.svsokol.ru"}
+            - {name: AUTHELIA_VERIFY_URL, value: "http://authelia.authelia.svc.cluster.local:8080/api/verify"}
+            - name: TABLET_PROXY_SECRET
+              valueFrom: {secretKeyRef: {name: tablet-core, key: proxy}}
+            - name: TABLET_METRICS_TOKEN
+              valueFrom: {secretKeyRef: {name: tablet-core, key: metrics}}
+            - name: TABLET_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: tablet-core, key: dsn}}
+          readinessProbe:
+            httpGet: {path: /ready, port: 8787}
+            periodSeconds: 4
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 300m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tablet-core}
+spec:
+  selector: {app: tablet-core}
+  ports: [{port: 8787, targetPort: 8787}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tablet-core
+  annotations:
+    traefik.ingress.kubernetes.io/router.priority: "115"
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [scada.svsokol.ru]
+      secretName: scada-tls
+  rules:
+    - host: scada.svsokol.ru
+      http:
+        paths:
+          - path: /tablets
+            pathType: Prefix
+            backend:
+              service:
+                name: tablet-core
+                port: {number: 8787}

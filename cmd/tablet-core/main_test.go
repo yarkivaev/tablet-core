@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,4 +100,65 @@ func TestAdminPersistence(t *testing.T) {
 		t.Fatal("incorrect admin list")
 	}
 	req("DELETE", path, s.admin, "", 204)
+}
+
+func TestBothApps(t *testing.T) {
+	t.Setenv("TABLET_HMI_ORIGINS", "https://hmi.test")
+	for _, app := range []string{"fact", "scada"} {
+		t.Run(app, func(t *testing.T) {
+			db := testDB(t)
+			s := &registry{admin: secret(32), db: db, now: time.Now}
+			call := func(method, path, token, body string, status int) string {
+				t.Helper()
+				r := httptest.NewRequest(method, path, strings.NewReader(body))
+				r.Header.Set("Authorization", "Bearer "+token)
+				r.Header.Set("X-Tablet-App", app)
+				w := httptest.NewRecorder()
+				s.routes().ServeHTTP(w, r)
+				if w.Code != status {
+					t.Fatalf("%s %s: %d", app, path, w.Code)
+				}
+				return w.Body.String()
+			}
+			path := "/v1/admin/devices/" + app + "-demo"
+			for attempt := 0; attempt < 2; attempt++ {
+				var pair struct{ Token, Code string }
+				if err := json.Unmarshal([]byte(call("POST", "/v1/enroll", "", "{}", 201)), &pair); err != nil {
+					t.Fatal(err)
+				}
+				o := settings{Interval: 7}
+				places := []string{"OTC-1", "RC-12"}
+				if app == "scada" {
+					places = []string{"cm7", "cm8"}
+					o.Server = "https://hmi.test"
+					o.Orientation = "portrait"
+					o.Kiosk = true
+					call("PUT", path, s.admin, `{"profile":"cm7","code":"`+pair.Code+`"}`, 404)
+				}
+				for i, place := range places {
+					data, _ := json.Marshal(map[string]any{"app": app, "profile": place, "code": pair.Code, "options": o})
+					call("PUT", path, s.admin, string(data), 204)
+					pair.Code = ""
+					s = &registry{admin: s.admin, db: db, now: time.Now}
+					var cfg configuration
+					if err := json.Unmarshal([]byte(call("GET", "/v1/me", pair.Token, "", 200)), &cfg); err != nil {
+						t.Fatal(err)
+					}
+					if cfg.App != app || cfg.Options != o || cfg.Revision != i+1 || cfg.Profile != place {
+						t.Fatal(cfg)
+					}
+					heartbeat, _ := json.Marshal(map[string]any{"applied": cfg.Revision, "screen": "settings", "responsive": true})
+					call("POST", "/v1/heartbeat", pair.Token, string(heartbeat), 200)
+					if !strings.Contains(call("GET", "/v1/admin/devices", s.admin, "", 200), `"applied":`+strconv.Itoa(i+1)) {
+						t.Fatal("revision not applied")
+					}
+					if !strings.Contains(call("GET", "/metrics", s.admin, "", 200), app+"-demo") {
+						t.Fatal("missing device")
+					}
+				}
+				call("DELETE", path, s.admin, "", 204)
+				call("GET", "/v1/me", pair.Token, "", 401)
+			}
+		})
+	}
 }

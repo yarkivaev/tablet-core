@@ -4,6 +4,7 @@ umask 077
 export AUTH_MODE=forward_auth ADMIN_GROUP=tablet-admins TABLET_PUBLIC_ORIGIN=https://tablet.localhost:9443
 export TABLET_PROXY_SECRET="$(cat .local/proxy-secret)"
 export TABLET_METRICS_TOKEN="$(cat .local/metrics-token)"
+export TABLET_HMI_ORIGINS="${TABLET_HMI_ORIGINS:-http://192.168.5.97:30080}"
 unset TABLET_ADMIN_TOKEN
 pids=()
 cleanup(){

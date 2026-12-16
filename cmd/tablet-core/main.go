@@ -16,14 +16,28 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
+type settings struct {
+	Interval    int    `json:"interval"`
+	Server      string `json:"server"`
+	Orientation string `json:"orientation"`
+	Sleep       bool   `json:"sleep"`
+	Kiosk       bool   `json:"kiosk"`
+}
+
+func (o *settings) Scan(value any) error { return json.Unmarshal(value.([]byte), o) }
+
 type configuration struct {
-	Device   string `json:"device"`
-	Profile  string `json:"profile"`
-	Revision int    `json:"revision"`
+	App      string   `json:"app"`
+	Options  settings `json:"options"`
+	Applied  int      `json:"applied"`
+	Device   string   `json:"device"`
+	Profile  string   `json:"profile"`
+	Revision int      `json:"revision"`
 }
 type registry struct {
 	admin string
@@ -99,6 +113,14 @@ func (s *registry) routes() http.Handler {
 	})
 }
 func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
+	app := r.Header.Get("X-Tablet-App")
+	if app == "" {
+		app = "fact"
+	}
+	if app != "fact" && app != "scada" {
+		http.Error(w, "unknown client", 400)
+		return
+	}
 	now := s.now()
 	token, code := secret(32), secret(6)
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -114,8 +136,8 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	result, err := tx.Exec(`INSERT INTO tablet_installations(token_hash,code_hash,expires)
- SELECT $1,$2,$3 WHERE (SELECT count(*) FROM tablet_installations WHERE device IS NULL)<256`, hash(token), hash(code), now.Add(5*time.Minute))
+	result, err := tx.Exec(`INSERT INTO tablet_installations(token_hash,code_hash,expires,app)
+ SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM tablet_installations WHERE device IS NULL)<256`, hash(token), hash(code), now.Add(5*time.Minute), app)
 	if err != nil {
 		storageError(w, err)
 		return
@@ -130,12 +152,22 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 201, map[string]string{"token": token, "code": code})
 }
+func hmiOrigins() []string {
+	if raw := os.Getenv("TABLET_HMI_ORIGINS"); raw != "" {
+		return strings.Split(raw, ",")
+	}
+	return []string{}
+}
+
 func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	var body struct{ Code, Profile string }
+	var body struct {
+		Code, Profile, App string
+		Options            *settings
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -143,13 +175,35 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid device or profile", 400)
 		return
 	}
+	if body.App == "" {
+		body.App = "fact"
+	}
+	if body.App != "fact" && body.App != "scada" || body.App == "scada" && !name.MatchString(body.Profile) {
+		http.Error(w, "invalid application or machine", 400)
+		return
+	}
+	var options any
+	if o := body.Options; o != nil {
+		valid := o.Interval >= 3 && o.Interval <= 60
+		if body.App == "scada" {
+			valid = valid && (o.Orientation == "landscape" || o.Orientation == "portrait") && o.Server != "" && slices.Contains(hmiOrigins(), o.Server)
+		} else {
+			valid = valid && o.Server == "" && o.Orientation == "" && !o.Kiosk && !o.Sleep
+		}
+		if !valid {
+			http.Error(w, "invalid settings", 400)
+			return
+		}
+		encoded, _ := json.Marshal(o)
+		options = string(encoded)
+	}
 	var result sql.Result
 	var err error
 	if body.Code != "" {
-		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL
- WHERE code_hash=$3 AND expires>$4 AND device IS NULL`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now())
+		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL,options=coalesce($6::jsonb,options)
+ WHERE code_hash=$3 AND expires>$4 AND device IS NULL AND app=$5`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now(), body.App, options)
 	} else {
-		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET profile=$2, revision=revision+(profile<>$2)::int WHERE device=$1`, id, body.Profile)
+		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET profile=$2, options=coalesce($4::jsonb,options),revision=revision+(profile<>$2 OR options<>coalesce($4::jsonb,options))::int WHERE device=$1 AND app=$3`, id, body.Profile, body.App, options)
 	}
 	changed(w, result, err)
 }
@@ -174,13 +228,14 @@ func (s *registry) revoke(w http.ResponseWriter, r *http.Request) {
 func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var sample struct {
 		Screen, Action string
+		Applied        int
 		Responsive     *bool
 	}
 	if r.Method == "POST" {
 		if !decode(w, r, &sample) {
 			return
 		}
-		if !name.MatchString(sample.Screen) || sample.Responsive == nil || sample.Action != "" && !name.MatchString(sample.Action) {
+		if sample.Applied < 0 || !name.MatchString(sample.Screen) || sample.Responsive == nil || sample.Action != "" && !name.MatchString(sample.Action) {
 			http.Error(w, "invalid sample", 400)
 			return
 		}
@@ -194,12 +249,12 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var expires time.Time
 	var row *sql.Row
 	if sample.Responsive == nil {
-		row = s.db.QueryRowContext(r.Context(), `SELECT coalesce(device,''),coalesce(profile,''),revision,expires FROM tablet_installations WHERE token_hash=$1`, hash(token))
+		row = s.db.QueryRowContext(r.Context(), `SELECT coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied FROM tablet_installations WHERE token_hash=$1`, hash(token))
 	} else {
-		row = s.db.QueryRowContext(r.Context(), `UPDATE tablet_installations SET last_seen=$2,screen=$3,responsive=$4 WHERE token_hash=$1
- RETURNING coalesce(device,''),coalesce(profile,''),revision,expires`, hash(token), s.now().UTC().Truncate(time.Microsecond), sample.Screen, *sample.Responsive)
+		row = s.db.QueryRowContext(r.Context(), `UPDATE tablet_installations SET last_seen=$2,screen=$3,responsive=$4,applied=CASE WHEN $5 BETWEEN 0 AND revision THEN $5 ELSE applied END WHERE token_hash=$1
+ RETURNING coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied`, hash(token), s.now().UTC().Truncate(time.Microsecond), sample.Screen, *sample.Responsive, sample.Applied)
 	}
-	err := row.Scan(&cfg.Device, &cfg.Profile, &cfg.Revision, &expires)
+	err := row.Scan(&cfg.Device, &cfg.Profile, &cfg.Revision, &expires, &cfg.App, &cfg.Options, &cfg.Applied)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -261,11 +316,22 @@ func main() {
 		log.Fatal("set TABLET_DATABASE_URL")
 	}
 	db, err := openDB(dsn)
+	for retry := 0; err != nil && retry < 20; retry++ {
+		time.Sleep(time.Second)
+		db, err = openDB(dsn)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
 	s.db = db
 	server := http.Server{Addr: "127.0.0.1:8787", Handler: s.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	if verify := os.Getenv("AUTHELIA_VERIFY_URL"); verify != "" {
+		if s.proxy == nil {
+			log.Fatal("gateway requires forward_auth")
+		}
+		server.Handler = s.gateway(verify)
+		server.Addr = ":8787"
+	}
 	log.Fatal(server.ListenAndServe())
 }
