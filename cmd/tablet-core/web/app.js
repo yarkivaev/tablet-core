@@ -3,6 +3,7 @@ const route = "./v1/admin/devices";
 const sso = document.documentElement.dataset.auth === "forward_auth";
 let key = "";
 let editing = false;
+let servers = {};
 let generation = 0;
 const screens = {
   hmi: "Экран машины",
@@ -59,13 +60,21 @@ function logout() {
   el("devices").replaceChildren();
   el("token").focus();
 }
-function fields() {
+function fields(selected = "") {
+  const urls = servers[el("app").value] || [];
+  el("destination").hidden = !urls.length && !selected;
+  el("server").required = !!urls.length || !!selected;
+  el("server").replaceChildren(...urls.map(url => new Option(url, url)));
+  if (selected) {
+    if (!urls.includes(selected)) el("server").add(new Option("Выберите доступный сервер", ""));
+    el("server").value = urls.includes(selected) ? selected : "";
+  }
   const scada = el("app").value === "scada";
   el("hmi").hidden = !scada;
   el("assignment").textContent = scada ? "Код машины" : "Рабочее место";
   el("place").placeholder = scada ? "cm7" : "OTC-1";
 }
-el("app").onchange = fields;
+el("app").onchange = () => fields();
 function edit(device) {
   editing = !!device;
   el("heading").textContent = editing
@@ -83,11 +92,10 @@ function edit(device) {
   const options = device?.options || {};
   el("target").value = options.target || "";
   el("interval").value = options.interval || 8;
-  el("server").value = options.server || el("server").options[0]?.value || "";
   el("orientation").value = options.orientation || "landscape";
   el("awake").checked = !options.sleep;
   el("kiosk").checked = options.orientation ? options.kiosk : true;
-  fields();
+  fields(options.server);
   el("remove").hidden = !editing;
   el("note").textContent = editing
     ? "При активной сессии новое назначение может примениться после выхода оператора."
@@ -114,7 +122,8 @@ function versions(d) {
 }
 function render(data) {
   if (!el("editor").open) {
-    el("server").replaceChildren(...data.origins.map(url => new Option(url, url)));
+    servers = data.servers || {scada: data.origins};
+    fields();
   }
   el("counts").textContent =
     "В сети " +
@@ -148,6 +157,11 @@ function render(data) {
     button.dataset.device = d.device;
     button.onclick = () => edit(d);
     const actions = row.insertCell();
+    if (d.options.server) {
+      const host = document.createElement("small");
+      host.textContent = d.options.server;
+      row.cells[1].append(document.createElement("br"), host);
+    }
     actions.append(button);
     const reload = document.createElement("button");
     reload.textContent = d.app === "scada" ? "Обновить страницу" : "Обновить экран";
@@ -213,9 +227,9 @@ async function change(remove) {
   )
     return;
   const app = el("app").value;
-  const options = {target: el("target").value.trim(), interval: Number(el("interval").value)};
+  const options = {server: el("server").value, target: el("target").value.trim(), interval: Number(el("interval").value)};
   if (app === "scada") Object.assign(options, {
-    server: el("server").value, orientation: el("orientation").value,
+    orientation: el("orientation").value,
     sleep: !el("awake").checked, kiosk: el("kiosk").checked,
   });
   const data = { app, options, profile: el("place").value };

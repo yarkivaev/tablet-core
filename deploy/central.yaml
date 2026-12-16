@@ -49,6 +49,7 @@ spec:
           ports: [{containerPort: 8787}]
           env:
             - {name: AUTH_MODE, value: forward_auth}
+            - {name: TABLET_FACT_SERVERS, value: "https://scada.svsokol.ru/fact,https://test.scada.svsokol.ru/fact"}
             - {name: TABLET_HMI_ORIGINS, value: "http://192.168.5.97:30080"}
             - {name: ADMIN_GROUP, value: admins}
             - {name: TABLET_PUBLIC_ORIGIN, value: "https://scada.svsokol.ru"}

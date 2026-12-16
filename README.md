@@ -79,3 +79,11 @@ POST к `v1/admin/devices/{id}/reload` принимает текущие cursor 
 идентификатором, outcome, apk, build и ready. Промежуточные состояния form,
 dirty, sending, unknown и loading сохраняют команду. Только done с готовой
 сборкой или error завершают её. Содержимое полей ввода не передаётся.
+
+The registry exposes approved destinations by app in the admin response under
+`servers`. Select one in **Сервер приложения**. Set `TABLET_FACT_SERVERS` to a
+comma-separated list of trusted HTTPS URLs ending in /fact. The first entry
+is the fallback for legacy registrations. Keep that default stable. The SSO
+portal must be mounted at /auth on each origin. For SCADA set
+`TABLET_HMI_ORIGINS` to the trusted HMI origins. Changing a device destination
+does not change its registry endpoint or transport credentials.

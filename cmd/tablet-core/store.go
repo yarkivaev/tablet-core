@@ -94,6 +94,7 @@ func (s *registry) snapshot(r *http.Request) ([]installation, error) {
 		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.App, &d.Options, &d.Applied, &d.Last, &d.Screen, &d.Responsive, &d.Cursor, &d.Outcome, &d.APK, &d.Build, &d.Ready, &d.Confirmed); err != nil {
 			return nil, err
 		}
+		d.defaultServer()
 		d.Online = d.Last != nil && s.now().Sub(*d.Last) < 90*time.Second
 		out = append(out, d)
 	}
@@ -115,5 +116,5 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	reply(w, 200, map[string]any{"devices": devices, "origins": hmiOrigins(), "pending": pending})
+	reply(w, 200, map[string]any{"devices": devices, "origins": hmiOrigins(), "servers": map[string][]string{"scada": hmiOrigins(), "fact": factServers()}, "pending": pending})
 }

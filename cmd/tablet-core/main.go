@@ -14,6 +14,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -164,6 +165,28 @@ func hmiOrigins() []string {
 	return []string{}
 }
 
+// Only deployment-approved destinations may receive operator credentials.
+func factServers() []string {
+	servers := []string{}
+	for _, raw := range strings.Split(os.Getenv("TABLET_FACT_SERVERS"), ",") {
+		raw = strings.TrimSpace(raw)
+		u, err := url.Parse(raw)
+		if err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Path == "/fact" && raw == "https://"+u.Host+"/fact" {
+			servers = append(servers, raw)
+		}
+	}
+	return servers
+}
+
+// Older installations have no explicit server. Preserve the original default.
+func (c *configuration) defaultServer() {
+	if c.App == "fact" && c.Options.Server == "" {
+		if servers := factServers(); len(servers) > 0 {
+			c.Options.Server = servers[0]
+		}
+	}
+}
+
 func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
 		return
@@ -193,7 +216,7 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		if body.App == "scada" {
 			valid = valid && (o.Orientation == "landscape" || o.Orientation == "portrait") && o.Server != "" && slices.Contains(hmiOrigins(), o.Server)
 		} else {
-			valid = valid && o.Server == "" && o.Orientation == "" && !o.Kiosk && !o.Sleep
+			valid = valid && (o.Server == "" || slices.Contains(factServers(), o.Server)) && o.Orientation == "" && !o.Kiosk && !o.Sleep
 		}
 		if !valid {
 			http.Error(w, "invalid settings", 400)
@@ -317,6 +340,7 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	if sample.Action != "" {
 		slog.Info("tablet.action", "device", cfg.Device, "screen", sample.Screen, "action", sample.Action)
 	}
+	cfg.defaultServer()
 	reply(w, 200, cfg)
 }
 func (s *registry) metrics(w http.ResponseWriter, r *http.Request) {

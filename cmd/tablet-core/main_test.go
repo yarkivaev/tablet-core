@@ -104,6 +104,10 @@ func TestAdminPersistence(t *testing.T) {
 
 func TestBothApps(t *testing.T) {
 	t.Setenv("TABLET_HMI_ORIGINS", "https://hmi.test")
+	t.Setenv("TABLET_FACT_SERVERS", "https://one.test/fact,https://two.test/fact,http://unsafe.test/fact,https://user@one.test/fact")
+	if len(factServers()) != 2 {
+		t.Fatal("invalid trusted destinations")
+	}
 	for _, app := range []string{"fact", "scada"} {
 		t.Run(app, func(t *testing.T) {
 			db := testDB(t)
@@ -135,7 +139,13 @@ func TestBothApps(t *testing.T) {
 					o.Kiosk = true
 					call("PUT", path, s.admin, `{"profile":"cm7","code":"`+pair.Code+`"}`, 404)
 				}
+				if app == "fact" {
+					call("PUT", path, s.admin, `{"code":"`+pair.Code+`","profile":"RC-12","options":{"server":"https://one.test.evil/fact","interval":7}}`, 400)
+				}
 				for i, place := range places {
+					if app == "fact" {
+						o.Server = factServers()[i]
+					}
 					data, _ := json.Marshal(map[string]any{"app": app, "profile": place, "code": pair.Code, "options": o})
 					call("PUT", path, s.admin, string(data), 204)
 					pair.Code = ""
