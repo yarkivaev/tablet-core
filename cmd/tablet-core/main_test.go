@@ -10,7 +10,7 @@ import (
 
 func TestLifecycle(t *testing.T) {
 	now := time.Now()
-	s := &registry{admin: "admin", devices: map[string]*installation{}, now: func() time.Time { return now }}
+	s := &registry{admin: "admin", db: testDB(t), now: func() time.Time { return now }}
 	handler := s.routes()
 	call := func(method, path, key, body string, status int) string {
 		t.Helper()
@@ -58,4 +58,45 @@ func TestLifecycle(t *testing.T) {
 	expired, _ := enroll()
 	now = now.Add(5 * time.Minute)
 	call("GET", "/v1/me", expired, "", 410)
+}
+
+func TestAdminPersistence(t *testing.T) {
+	s := &registry{admin: secret(32), db: testDB(t), now: time.Now}
+	req := func(method, path, key, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+r.Host)
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("expected %d, got %d", status, w.Code)
+		}
+		return w.Body.String()
+	}
+	var first, second struct{ Token, Code string }
+	for _, d := range []*struct{ Token, Code string }{&first, &second} {
+		if err := json.Unmarshal([]byte(req("POST", "/v1/enroll", "", "", 201)), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := "/v1/admin/devices"
+	path := list + "/station-1"
+	req("GET", list, first.Token, "", 401)
+	req("PUT", path, s.admin, `{"profile":"OTC-1","code":"`+first.Code+`"}`, 204)
+	req("PUT", path, s.admin, `{"profile":"RC-12","code":"`+second.Code+`"}`, 409)
+	req("PUT", path, s.admin, `{"profile":"OTC-1"}`, 204)
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.db = testDB(t)
+	cfg := req("GET", "/v1/me", first.Token, "", 200)
+	if !strings.Contains(cfg, `"revision":1`) || !strings.Contains(cfg, "OTC-1") {
+		t.Fatal(cfg)
+	}
+	rows := req("GET", list, s.admin, "", 200)
+	if !strings.Contains(rows, "station-1") || strings.Contains(rows, second.Code) || strings.Contains(rows, first.Token) {
+		t.Fatal("incorrect admin list")
+	}
+	req("DELETE", path, s.admin, "", 204)
 }

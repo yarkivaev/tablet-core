@@ -5,3 +5,4 @@
 target/
 tablet-core
 !cmd/tablet-core/
+.local/

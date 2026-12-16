@@ -1,0 +1,103 @@
+package main
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+const schema = `CREATE TABLE IF NOT EXISTS tablet_installations (
+ token_hash bytea PRIMARY KEY,
+ code_hash bytea UNIQUE,
+ expires timestamptz NOT NULL,
+ device text UNIQUE,
+ profile text,
+ revision integer NOT NULL DEFAULT 0,
+ last_seen timestamptz,
+ screen text NOT NULL DEFAULT '',
+ responsive boolean NOT NULL DEFAULT false,
+ CHECK ((device IS NULL AND code_hash IS NOT NULL AND profile IS NULL)
+ OR (device IS NOT NULL AND code_hash IS NULL AND profile IS NOT NULL))
+)`
+
+func openDB(dsn string) (*sql.DB, error) {
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(8)
+	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func hash(value string) []byte {
+	digest := sha256.Sum256([]byte(value))
+	return digest[:]
+}
+
+func storageError(w http.ResponseWriter, err error) {
+	var pg *pq.Error
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		http.Error(w, "already assigned", 409)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "not found", 404)
+		return
+	}
+	log.Printf("registry: %v", err)
+	http.Error(w, "registry unavailable", 503)
+}
+
+type installation struct {
+	configuration
+	Last       *time.Time `json:"last"`
+	Screen     string     `json:"screen"`
+	Responsive bool       `json:"responsive"`
+	Online     bool       `json:"online"`
+}
+
+func (s *registry) snapshot(r *http.Request) ([]installation, error) {
+	rows, err := s.db.QueryContext(r.Context(), `SELECT device,profile,revision,last_seen,screen,responsive
+ FROM tablet_installations WHERE device IS NOT NULL ORDER BY device`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []installation{}
+	for rows.Next() {
+		var d installation
+		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.Last, &d.Screen, &d.Responsive); err != nil {
+			return nil, err
+		}
+		d.Online = d.Last != nil && s.now().Sub(*d.Last) < 90*time.Second
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *registry) list(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(w, r) {
+		return
+	}
+	devices, err := s.snapshot(r)
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	var pending int
+	err = s.db.QueryRowContext(r.Context(), `SELECT count(*) FROM tablet_installations WHERE device IS NULL AND expires>$1`, s.now()).Scan(&pending)
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	reply(w, 200, map[string]any{"devices": devices, "pending": pending})
+}

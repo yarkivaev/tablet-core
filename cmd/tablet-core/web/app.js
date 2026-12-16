@@ -1,0 +1,174 @@
+const el = (id) => document.getElementById(id);
+const route = "/v1/admin/devices";
+let key = "";
+let editing = false;
+let generation = 0;
+const screens = {
+  login: "Вход",
+  settings: "Настройки",
+  auth: "Авторизация",
+  hub: "Рабочая сессия",
+  startup: "Запуск",
+};
+async function request(path, method = "GET", body) {
+  const result = await fetch(route + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + key,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (result.status === 401) {
+    logout();
+    throw new Error("Ключ не принят. Проверьте его и повторите вход.");
+  }
+  if (result.status === 409)
+    throw new Error("Имя уже занято. Выберите другое.");
+  if (result.status === 404)
+    throw new Error(
+      editing
+        ? "Устройство уже удалено."
+        : "Код неверен или истёк. Проверьте код на планшете.",
+    );
+  if (!result.ok)
+    throw new Error(
+      "Не удалось выполнить запрос. Проверьте данные и подключение.",
+    );
+  if (method === "GET") return result.json();
+}
+function logout() {
+  generation++;
+  key = "";
+  el("editor").close();
+  el("registry").hidden = el("logout").hidden = true;
+  el("login").hidden = false;
+  el("devices").replaceChildren();
+  el("token").focus();
+}
+function edit(device) {
+  editing = !!device;
+  el("heading").textContent = editing
+    ? "Настройки планшета"
+    : "Подключение планшета";
+  el("save").textContent = editing ? "Сохранить" : "Подключить";
+  el("pair").hidden = editing;
+  el("code").required = !editing;
+  el("code").value = el("error").textContent = "";
+  el("device").value = device?.device ?? "";
+  el("device").readOnly = editing;
+  el("place").value = device?.profile ?? "";
+  el("remove").hidden = !editing;
+  el("note").textContent = editing
+    ? "При активной сессии новое назначение может примениться после выхода оператора."
+    : "Код действует 5 минут. Для имени используйте строчные латинские буквы и цифры, например tablet-01.";
+  el("editor").showModal();
+  el(editing ? "place" : "code").focus();
+}
+function render(data) {
+  el("counts").textContent =
+    "В сети " +
+    data.devices.filter((d) => d.online).length +
+    " из " +
+    data.devices.length +
+    "   ·   Ожидают подключения " +
+    data.pending;
+  el("empty").hidden = !!data.devices.length;
+  const focused = document.activeElement?.dataset.device;
+  el("devices").replaceChildren();
+  for (const d of data.devices) {
+    const row = el("devices").insertRow();
+    const values = [
+      d.device,
+      d.profile,
+      d.online ? "В сети" : "Нет связи",
+      d.online ? (screens[d.screen] ?? d.screen) : "—",
+      d.last ? new Date(d.last).toLocaleString("ru-RU") : "Ещё не было",
+    ];
+    values.forEach((value, i) => {
+      const cell = row.insertCell();
+      cell.dataset.label = document.querySelectorAll("th")[i].textContent;
+      cell.textContent = value;
+      if (i === 2 && d.online) cell.className = "online";
+    });
+    const button = document.createElement("button");
+    button.textContent = "Настроить";
+    button.dataset.device = d.device;
+    button.onclick = () => edit(d);
+    row.insertCell().append(button);
+    if (focused === d.device) button.focus({ preventScroll: true });
+  }
+}
+function message(error) {
+  return error instanceof TypeError
+    ? "Нет связи с сервером. Повторите попытку."
+    : error.message;
+}
+async function refresh() {
+  if (!key) return;
+  const current = ++generation;
+  try {
+    const data = await request("");
+    if (current !== generation) return;
+    render(data);
+    el("login").hidden = true;
+    el("registry").hidden = el("logout").hidden = false;
+    el("authError").textContent = "";
+    el("sync").className = "";
+    el("sync").textContent =
+      "Обновлено в " + new Date().toLocaleTimeString("ru-RU");
+  } catch (error) {
+    const target = el(el("login").hidden ? "sync" : "authError");
+    target.className = "fail";
+    target.textContent = message(error);
+  }
+}
+el("login").onsubmit = (e) => {
+  e.preventDefault();
+  key = el("token").value.trim();
+  el("token").value = "";
+  refresh();
+};
+el("logout").onclick = logout;
+el("add").onclick = () => edit();
+el("cancel").onclick = () => el("editor").close();
+async function change(remove) {
+  const id = el("device").value;
+  if (
+    remove &&
+    !confirm(
+      "Отозвать доступ у " + id + "? Для возврата потребуется новый код.",
+    )
+  )
+    return;
+  const data = { profile: el("place").value };
+  if (!editing) {
+    data.code = el("code").value.replace(/\s/g, "");
+    if (!/^[a-f0-9]{12}$/i.test(data.code)) {
+      el("error").textContent = "Введите все 12 символов кода.";
+      return;
+    }
+  }
+  el("save").disabled = el("remove").disabled = true;
+  try {
+    await request(
+      "/" + encodeURIComponent(id),
+      remove ? "DELETE" : "PUT",
+      remove ? undefined : data,
+    );
+    el("editor").close();
+    await refresh();
+  } catch (error) {
+    el(el("editor").open ? "error" : "authError").textContent = message(error);
+  } finally {
+    el("save").disabled = el("remove").disabled = false;
+  }
+}
+el("assign").onsubmit = (e) => {
+  e.preventDefault();
+  change(false);
+};
+el("remove").onclick = () => change(true);
+setInterval(() => {
+  if (!el("registry").hidden) refresh();
+}, 5000);

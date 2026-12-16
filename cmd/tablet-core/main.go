@@ -3,8 +3,11 @@ package main
 
 import (
 	"crypto/rand"
+	"database/sql"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,7 +15,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"sync"
+	"strings"
 	"time"
 )
 
@@ -21,19 +24,14 @@ type configuration struct {
 	Profile  string `json:"profile"`
 	Revision int    `json:"revision"`
 }
-type installation struct {
-	configuration
-	code          string
-	expires, last time.Time
-	screen        string
-	responsive    bool
-}
 type registry struct {
-	sync.Mutex
-	admin   string
-	devices map[string]*installation
-	now     func() time.Time
+	admin string
+	db    *sql.DB
+	now   func() time.Time
 }
+
+//go:embed web/*
+var assets embed.FS
 
 func secret(size int) string {
 	b := make([]byte, size)
@@ -43,6 +41,7 @@ func secret(size int) string {
 	return hex.EncodeToString(b)
 }
 
+var profile = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 var name = regexp.MustCompile("^[a-z][a-z0-9_.-]{0,47}$")
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -61,6 +60,13 @@ func reply(w http.ResponseWriter, status int, v any) {
 }
 func (s *registry) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		data, _ := assets.ReadFile("web/index.html")
+		w.Write(data)
+	})
+	mux.Handle("GET /web/", http.FileServer(http.FS(assets)))
+	mux.HandleFunc("GET /v1/admin/devices", s.list)
 	mux.HandleFunc("POST /v1/enroll", s.enroll)
 	mux.HandleFunc("PUT /v1/admin/devices/{id}", s.assign)
 	mux.HandleFunc("DELETE /v1/admin/devices/{id}", s.revoke)
@@ -69,29 +75,45 @@ func (s *registry) routes() http.Handler {
 	mux.HandleFunc("GET /metrics", s.metrics)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Header.Get("Origin") != "" {
-			http.Error(w, "native clients only", 403)
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
+			http.Error(w, "foreign origin", 403)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
-	s.Lock()
 	now := s.now()
-	for k, v := range s.devices {
-		if v.Device == "" && !now.Before(v.expires) {
-			delete(s.devices, k)
-		}
-	}
-	if len(s.devices) >= 256 {
-		s.Unlock()
-		http.Error(w, "registry full", 429)
+	token, code := secret(32), secret(6)
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		storageError(w, err)
 		return
 	}
-	token, code := secret(32), secret(6)
-	s.devices["Bearer "+token] = &installation{code: code, expires: now.Add(5 * time.Minute)}
-	s.Unlock()
+	defer tx.Rollback()
+	if _, err = tx.Exec("LOCK TABLE tablet_installations IN SHARE ROW EXCLUSIVE MODE"); err == nil {
+		_, err = tx.Exec("DELETE FROM tablet_installations WHERE device IS NULL AND expires <= $1", now)
+	}
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	result, err := tx.Exec(`INSERT INTO tablet_installations(token_hash,code_hash,expires)
+ SELECT $1,$2,$3 WHERE (SELECT count(*) FROM tablet_installations WHERE device IS NULL)<256`, hash(token), hash(code), now.Add(5*time.Minute))
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		http.Error(w, "too many pending devices", 429)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		storageError(w, err)
+		return
+	}
 	reply(w, 201, map[string]string{"token": token, "code": code})
 }
 func (s *registry) authorized(w http.ResponseWriter, r *http.Request) bool {
@@ -110,31 +132,28 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if !name.MatchString(id) || !name.MatchString(body.Profile) {
+	if !name.MatchString(id) || !profile.MatchString(body.Profile) {
 		http.Error(w, "invalid device or profile", 400)
 		return
 	}
-	s.Lock()
-	defer s.Unlock()
-	var target *installation
-	for _, v := range s.devices {
-		if v.Device == id {
-			if body.Code != "" {
-				http.Error(w, "already assigned", 409)
-				return
-			}
-			target = v
-		} else if body.Code != "" && v.code == body.Code && s.now().Before(v.expires) {
-			target = v
-		}
+	var result sql.Result
+	var err error
+	if body.Code != "" {
+		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL
+ WHERE code_hash=$3 AND expires>$4 AND device IS NULL`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now())
+	} else {
+		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET profile=$2, revision=revision+(profile<>$2)::int WHERE device=$1`, id, body.Profile)
 	}
-	if target == nil {
-		http.NotFound(w, r)
+	changed(w, result, err)
+}
+func changed(w http.ResponseWriter, result sql.Result, err error) {
+	if err != nil {
+		storageError(w, err)
 		return
 	}
-	if target.Profile != body.Profile {
-		target.configuration = configuration{id, body.Profile, target.Revision + 1}
-		target.code = ""
+	if n, _ := result.RowsAffected(); n == 0 {
+		storageError(w, sql.ErrNoRows)
+		return
 	}
 	w.WriteHeader(204)
 }
@@ -142,16 +161,8 @@ func (s *registry) revoke(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(w, r) {
 		return
 	}
-	s.Lock()
-	defer s.Unlock()
-	for k, v := range s.devices {
-		if v.Device == r.PathValue("id") {
-			delete(s.devices, k)
-			w.WriteHeader(204)
-			return
-		}
-	}
-	http.NotFound(w, r)
+	result, err := s.db.ExecContext(r.Context(), "DELETE FROM tablet_installations WHERE device=$1", r.PathValue("id"))
+	changed(w, result, err)
 }
 func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var sample struct {
@@ -167,30 +178,37 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.Lock()
-	key := r.Header.Get("Authorization")
-	v := s.devices[key]
-	if v == nil {
-		s.Unlock()
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	if v.Device == "" {
-		if !s.now().Before(v.expires) {
-			delete(s.devices, key)
-			s.Unlock()
+	var cfg configuration
+	var expires time.Time
+	var row *sql.Row
+	if sample.Responsive == nil {
+		row = s.db.QueryRowContext(r.Context(), `SELECT coalesce(device,''),coalesce(profile,''),revision,expires FROM tablet_installations WHERE token_hash=$1`, hash(token))
+	} else {
+		row = s.db.QueryRowContext(r.Context(), `UPDATE tablet_installations SET last_seen=$2,screen=$3,responsive=$4 WHERE token_hash=$1
+ RETURNING coalesce(device,''),coalesce(profile,''),revision,expires`, hash(token), s.now().UTC().Truncate(time.Microsecond), sample.Screen, *sample.Responsive)
+	}
+	err := row.Scan(&cfg.Device, &cfg.Profile, &cfg.Revision, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	if cfg.Device == "" {
+		if !s.now().Before(expires) {
 			http.Error(w, "expired", 410)
 			return
 		}
-		s.Unlock()
 		w.WriteHeader(202)
 		return
 	}
-	cfg := v.configuration
-	if sample.Responsive != nil {
-		v.last, v.screen, v.responsive = s.now(), sample.Screen, *sample.Responsive
-	}
-	s.Unlock()
 	if sample.Action != "" {
 		slog.Info("tablet.action", "device", cfg.Device, "screen", sample.Screen, "action", sample.Action)
 	}
@@ -201,21 +219,17 @@ func (s *registry) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	s.Lock()
-	now := s.now()
-	snapshot := make([]installation, 0, len(s.devices))
-	for _, d := range s.devices {
-		if d.Device != "" {
-			snapshot = append(snapshot, *d)
-		}
+	snapshot, err := s.snapshot(r)
+	if err != nil {
+		storageError(w, err)
+		return
 	}
-	s.Unlock()
 	for _, d := range snapshot {
-		online := !d.last.IsZero() && now.Sub(d.last) < 90*time.Second
+		online := d.Online
 		fmt.Fprintf(w, "tablet_online{device=%q} %d\n", d.Device, bit(online))
 		if online {
-			fmt.Fprintf(w, "tablet_screen_active{device=%q,screen=%q} 1\n", d.Device, d.screen)
-			fmt.Fprintf(w, "tablet_ui_responsive{device=%q} %d\n", d.Device, bit(d.responsive))
+			fmt.Fprintf(w, "tablet_screen_active{device=%q,screen=%q} 1\n", d.Device, d.Screen)
+			fmt.Fprintf(w, "tablet_ui_responsive{device=%q} %d\n", d.Device, bit(d.Responsive))
 		}
 	}
 }
@@ -231,7 +245,16 @@ func main() {
 		log.Fatal("set TABLET_ADMIN_TOKEN to a random secret of at least 32 characters")
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	s := &registry{admin: admin, devices: make(map[string]*installation), now: time.Now}
+	dsn := os.Getenv("TABLET_DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("set TABLET_DATABASE_URL")
+	}
+	db, err := openDB(dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	s := &registry{admin: admin, db: db, now: time.Now}
 	server := http.Server{Addr: "127.0.0.1:8787", Handler: s.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func TestJavaClient(t *testing.T) {
-	s := &registry{admin: secret(32), devices: map[string]*installation{}, now: time.Now}
+	s := &registry{admin: secret(32), db: testDB(t), now: time.Now}
 	server := httptest.NewServer(s.routes())
 	defer server.Close()
 	cmd := exec.Command("java", "-cp", os.Getenv("SDK_CLASSPATH"), "../../examples/Smoke.java", server.URL)

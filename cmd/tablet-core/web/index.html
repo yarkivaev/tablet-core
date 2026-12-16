@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Планшеты · Tablet Core</title>
+  <link rel="icon" href="/web/icon.svg" />
+  <link rel="stylesheet" href="/web/style.css" />
+  <script defer src="/web/app.js"></script>
+  <header>
+    <div>
+      <b><i aria-hidden="true"></i>Tablet Core</b
+      ><button id="logout" hidden>Выйти</button>
+    </div>
+  </header>
+  <main>
+    <form id="login" class="panel">
+      <h1>Вход в реестр</h1>
+      <label
+        >Ключ администратора<input
+          type="password"
+          id="token"
+          required
+          autocomplete="current-password"
+      /></label>
+      <p role="alert" id="authError"></p>
+      <button class="primary">Войти</button>
+    </form>
+    <section id="registry" hidden>
+      <div class="line">
+        <h1>Планшеты</h1>
+        <button class="primary" id="add">＋ Подключить планшет</button>
+      </div>
+      <div class="line sub">
+        <span id="counts"></span><span id="sync" role="status"></span>
+      </div>
+      <div class="sheet">
+        <table>
+          <thead>
+            <tr>
+              <th>Устройство</th>
+              <th>Рабочее место</th>
+              <th>Связь</th>
+              <th>Экран</th>
+              <th>Последний сигнал</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="devices"></tbody>
+        </table>
+        <div id="empty" hidden>
+          <strong>Нет подключённых планшетов</strong>
+          <p>
+            Откройте приложение на планшете и введите его код при подключении.
+          </p>
+        </div>
+      </div>
+      <p class="hint">
+        Данные обновляются каждые 5 секунд. Через 90 секунд без сигнала планшет
+        считается отключённым.
+      </p>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="heading">
+    <form id="assign">
+      <h2 id="heading"></h2>
+      <label id="pair"
+        >Код с экрана планшета<input
+          id="code"
+          placeholder="ABCD 1234 EF56"
+          autocomplete="off"
+          spellcheck="false"
+      /></label>
+      <label
+        >Имя устройства<input
+          id="device"
+          required
+          pattern="[a-z][a-z0-9_.\-]{0,47}"
+          placeholder="tablet-01"
+          title="Начните с маленькой латинской буквы. Можно использовать цифры, дефис, точку и подчёркивание."
+      /></label>
+      <label
+        >Рабочее место<input
+          id="place"
+          required
+          pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}"
+          placeholder="OTC-1"
+          title="До 40 знаков. Латинские буквы, цифры, дефис, точка и подчёркивание."
+      /></label>
+      <p class="hint" id="note"></p>
+      <p role="alert" id="error"></p>
+      <div class="actions">
+        <button id="remove" type="button">Отозвать доступ</button
+        ><button id="cancel" type="button">Отмена</button
+        ><button class="primary" id="save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+</html>

@@ -1,0 +1,2 @@
+# Registry
+Use a compact operations register. Keep device identity, profile, screen and last contact on one horizontal line on desktop. Use high-contrast navy ink, blue actions, green for recent contact and red for destructive actions. Pair color with explicit Russian text. Use tabular digits for timestamps and a monospace pairing code. Keep editing in a native dialog with one primary action. On phones use labeled rows in a single column.

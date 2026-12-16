@@ -1,0 +1,272 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+  color: #182a41;
+  background: #f4f6f9;
+  --blue: #1555b2;
+  --line: #d8e0ea;
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--blue);
+  scrollbar-color: #8799ae #edf1f6;
+}
+::selection {
+  background: #c9dfff;
+}
+header {
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+header div,
+main {
+  width: min(1140px, 92%);
+  margin: auto;
+}
+header div,
+.line,
+.actions,
+header b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+header div {
+  height: 68px;
+}
+header b {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+i {
+  display: inline-block;
+  width: 23px;
+  height: 29px;
+  border: 3px solid var(--blue);
+  border-radius: 5px;
+  position: relative;
+}
+i:after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 5px;
+  width: 7px;
+  border-bottom: 2px solid var(--blue);
+}
+main {
+  padding: 48px 0;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 30px;
+  letter-spacing: -0.03em;
+}
+h2 {
+  font-size: 23px;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  border-radius: 7px;
+  padding: 10px 15px;
+  border: 1px solid var(--line);
+  background: white;
+}
+button {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover {
+  background: #edf3fb;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.primary {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+}
+.primary:hover {
+  background: #0b418f;
+}
+:focus-visible {
+  outline: 3px solid #558eed;
+  outline-offset: 2px;
+}
+.sub,
+.hint,
+th,
+#empty p {
+  color: #54657b;
+  font-size: 14px;
+}
+.sub {
+  margin: 26px 0 14px;
+  flex-wrap: wrap;
+}
+.hint {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.sheet,
+.panel,
+dialog {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.panel,
+dialog {
+  padding: 30px;
+  color: inherit;
+  width: min(460px, 94%);
+}
+.panel {
+  margin: 6vh auto;
+}
+.panel .primary {
+  width: 100%;
+  margin-top: 22px;
+}
+dialog {
+  max-height: 95dvh;
+  overflow: auto;
+  box-shadow: 0 20px 60px #00000020;
+}
+dialog::backdrop {
+  background: #10274555;
+}
+label {
+  display: block;
+  margin-top: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+input {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 400;
+}
+input:read-only {
+  background: #f4f6f9;
+}
+input::placeholder {
+  color: #68768c;
+}
+#code {
+  font-family: monospace;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+.actions {
+  margin-top: 26px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+#remove {
+  margin-right: auto;
+  border: none;
+  padding: 8px 0;
+}
+#remove,
+[role="alert"],
+.fail {
+  color: #a12228;
+}
+[role="alert"]:not(:empty) {
+  margin-top: 14px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+th {
+  background: #f9fafc;
+  font-weight: 500;
+}
+th,
+td {
+  padding: 15px 18px;
+}
+td {
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+td:first-child {
+  font-weight: 650;
+}
+td:last-child {
+  text-align: right;
+}
+td button {
+  color: var(--blue);
+  border: none;
+  padding: 7px;
+}
+.online {
+  color: #087248;
+}
+.online:before {
+  content: "●";
+  margin-right: 6px;
+  font-size: 11px;
+}
+#empty {
+  text-align: center;
+  padding: 64px 20px;
+}
+#empty p {
+  margin-top: 8px;
+}
+@media (max-width: 850px) {
+  main {
+    padding-top: 24px;
+  }
+  .line {
+    flex-wrap: wrap;
+  }
+  thead {
+    display: none;
+  }
+  td {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    border: none;
+    padding: 6px 16px;
+    text-align: right;
+  }
+  td:before {
+    content: attr(data-label);
+    color: #54657b;
+    font-weight: 400;
+    flex-shrink: 0;
+  }
+  tr {
+    display: block;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel,
+  dialog {
+    padding: 20px;
+  }
+}
+[hidden] {
+  display: none !important;
+}
