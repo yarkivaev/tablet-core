@@ -162,3 +162,54 @@ func TestBothApps(t *testing.T) {
 		})
 	}
 }
+
+func TestReload(t *testing.T) {
+	s := &registry{admin: "admin", db: testDB(t), now: time.Now}
+	call := func(path, key, body string, status int) map[string]any {
+		t.Helper()
+		method := "POST"
+		if strings.HasSuffix(path, "/demo") {
+			method = "PUT"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s got %d: %s", path, w.Code, w.Body.String())
+		}
+		var result map[string]any
+		if status == 200 || status == 201 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	d := call("/v1/enroll", "", "", 201)
+	path := "/v1/admin/devices/demo"
+	call(path, "admin", `{"code":"`+d["code"].(string)+`","profile":"test"}`, 204)
+	beat := func(id, state string) any {
+		return call("/v1/heartbeat", d["token"].(string), `{"screen":"login","responsive":true,"applied":1,"apk":"1.2","build":"a","ready":true,"command":"`+id+`","outcome":"`+state+`"}`, 200)["reload"]
+	}
+	beat("", "")
+	row := func() installation {
+		rows, err := s.snapshot(httptest.NewRequest("GET", "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows[0]
+	}
+	prev := `{"revision":1,"cursor":"` + row().Cursor + `"}`
+	call(path+"/reload", d["token"].(string), prev, 401)
+	call(path+"/reload", "admin", prev, 202)
+	call(path+"/reload", "admin", prev, 409)
+	id := beat("stale", "done").(string)
+	if id == "" || beat(id, "form") != id || row().Outcome != "form" {
+		t.Fatal("lost pending command")
+	}
+	if beat(id, "done") != nil || beat(id, "loading") != nil || row().Outcome != "done" || row().Confirmed == nil {
+		t.Fatal("invalid completion")
+	}
+	call(path+"/reload", "admin", prev, 409)
+}

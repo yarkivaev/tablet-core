@@ -21,7 +21,10 @@ import (
 	"time"
 )
 
+var version = regexp.MustCompile(`^[a-zA-Z0-9_.+-]{0,96}$`)
+
 type settings struct {
+	Target      string `json:"target,omitempty"`
 	Interval    int    `json:"interval"`
 	Server      string `json:"server"`
 	Orientation string `json:"orientation"`
@@ -32,6 +35,7 @@ type settings struct {
 func (o *settings) Scan(value any) error { return json.Unmarshal(value.([]byte), o) }
 
 type configuration struct {
+	Reload   string   `json:"reload,omitempty"`
 	App      string   `json:"app"`
 	Options  settings `json:"options"`
 	Applied  int      `json:"applied"`
@@ -95,6 +99,7 @@ func (s *registry) routes() http.Handler {
 		mux.Handle("GET /web/"+file, files)
 	}
 	mux.HandleFunc("GET /v1/admin/devices", s.list)
+	mux.HandleFunc("POST /v1/admin/devices/{id}/reload", s.reload)
 	mux.HandleFunc("POST /v1/enroll", s.enroll)
 	mux.HandleFunc("PUT /v1/admin/devices/{id}", s.assign)
 	mux.HandleFunc("DELETE /v1/admin/devices/{id}", s.revoke)
@@ -184,7 +189,7 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	var options any
 	if o := body.Options; o != nil {
-		valid := o.Interval >= 3 && o.Interval <= 60
+		valid := version.MatchString(o.Target) && o.Interval >= 3 && o.Interval <= 60
 		if body.App == "scada" {
 			valid = valid && (o.Orientation == "landscape" || o.Orientation == "portrait") && o.Server != "" && slices.Contains(hmiOrigins(), o.Server)
 		} else {
@@ -225,17 +230,51 @@ func (s *registry) revoke(w http.ResponseWriter, r *http.Request) {
 	result, err := s.db.ExecContext(r.Context(), "DELETE FROM tablet_installations WHERE device=$1", r.PathValue("id"))
 	changed(w, result, err)
 }
+
+// Compare the last cursor seen by the administrator under the row lock.
+// Replaying a request (even after revocation and re-enrolment) cannot queue it twice.
+func (s *registry) reload(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(w, r) {
+		return
+	}
+	var body struct {
+		Cursor   string
+		Revision int
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := s.db.ExecContext(r.Context(), `UPDATE tablet_installations
+ SET command=gen_random_uuid()::text,outcome='queued'
+ WHERE device=$1 AND command=$2 AND revision=$3 AND applied=revision
+ AND apk<>'' AND outcome IN ('','done','error')`, r.PathValue("id"), body.Cursor, body.Revision)
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		http.Error(w, "refresh registry", 409)
+		return
+	}
+	w.WriteHeader(202)
+}
+
 func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var sample struct {
-		Screen, Action string
-		Applied        int
-		Responsive     *bool
+		Screen, Action               string
+		APK, Build, Command, Outcome string
+		Ready                        bool
+		Applied                      int
+		Responsive                   *bool
 	}
 	if r.Method == "POST" {
 		if !decode(w, r, &sample) {
 			return
 		}
-		if sample.Applied < 0 || !name.MatchString(sample.Screen) || sample.Responsive == nil || sample.Action != "" && !name.MatchString(sample.Action) {
+		if !version.MatchString(sample.APK) || !version.MatchString(sample.Build) ||
+			sample.Ready && sample.Build == "" || len(sample.Command) > 48 ||
+			!slices.Contains([]string{"", "form", "dirty", "sending", "unknown", "loading", "done", "error"}, sample.Outcome) ||
+			sample.Outcome == "done" && !sample.Ready || sample.Applied < 0 || !name.MatchString(sample.Screen) || sample.Responsive == nil || sample.Action != "" && !name.MatchString(sample.Action) {
 			http.Error(w, "invalid sample", 400)
 			return
 		}
@@ -249,12 +288,16 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var expires time.Time
 	var row *sql.Row
 	if sample.Responsive == nil {
-		row = s.db.QueryRowContext(r.Context(), `SELECT coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied FROM tablet_installations WHERE token_hash=$1`, hash(token))
+		row = s.db.QueryRowContext(r.Context(), `SELECT coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied,'' FROM tablet_installations WHERE token_hash=$1`, hash(token))
 	} else {
-		row = s.db.QueryRowContext(r.Context(), `UPDATE tablet_installations SET last_seen=$2,screen=$3,responsive=$4,applied=CASE WHEN $5 BETWEEN 0 AND revision THEN $5 ELSE applied END WHERE token_hash=$1
- RETURNING coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied`, hash(token), s.now().UTC().Truncate(time.Microsecond), sample.Screen, *sample.Responsive, sample.Applied)
+		row = s.db.QueryRowContext(r.Context(), `UPDATE tablet_installations SET last_seen=$2,screen=$3,responsive=$4,applied=CASE WHEN $5 BETWEEN 0 AND revision THEN $5 ELSE applied END,
+ apk=$6,build=$7,ready=$8,confirmed=CASE WHEN $8 THEN $2 ELSE confirmed END,
+ outcome=CASE WHEN command=$9 AND outcome NOT IN ('','done','error') AND $10<>'' THEN $10 ELSE outcome END
+ WHERE token_hash=$1
+ RETURNING coalesce(device,''),coalesce(profile,''),revision,expires,app,options,applied,
+ CASE WHEN outcome IN ('','done','error') THEN '' ELSE command END`, hash(token), s.now().UTC().Truncate(time.Microsecond), sample.Screen, *sample.Responsive, sample.Applied, sample.APK, sample.Build, sample.Ready, sample.Command, sample.Outcome)
 	}
-	err := row.Scan(&cfg.Device, &cfg.Profile, &cfg.Revision, &expires, &cfg.App, &cfg.Options, &cfg.Applied)
+	err := row.Scan(&cfg.Device, &cfg.Profile, &cfg.Revision, &expires, &cfg.App, &cfg.Options, &cfg.Applied, &cfg.Reload)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "unauthorized", 401)
 		return

@@ -273,3 +273,6 @@ td button {
 select { display:block; width:100%; padding:9px; border:1px solid #bcc8d6; border-radius:6px; font:inherit; background:white; }
 input[type=checkbox] { display:inline; width:auto; height:auto; }
 dialog { max-height:90vh; overflow:auto; }
+
+td:nth-child(5) { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+td:last-child button { display: block; margin: 5px 0 5px auto; }

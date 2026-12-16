@@ -37,7 +37,7 @@ async function request(path, method = "GET", body) {
     throw new Error("Ключ не принят. Проверьте его и повторите вход.");
   }
   if (result.status === 409)
-    throw new Error("Имя уже занято. Выберите другое.");
+    throw new Error(method === "POST" ? "Состояние изменилось. Обновите реестр." : "Имя уже занято. Выберите другое.");
   if (result.status === 404)
     throw new Error(
       editing
@@ -81,6 +81,7 @@ function edit(device) {
   el("app").value = device?.app || "fact";
   el("app").disabled = editing;
   const options = device?.options || {};
+  el("target").value = options.target || "";
   el("interval").value = options.interval || 8;
   el("server").value = options.server || el("server").options[0]?.value || "";
   el("orientation").value = options.orientation || "landscape";
@@ -93,6 +94,23 @@ function edit(device) {
     : "Код действует 5 минут. Для имени используйте строчные латинские буквы и цифры, например tablet-01.";
   el("editor").showModal();
   el(editing ? "place" : "code").focus();
+}
+const outcomes = {
+  queued: "Команда в очереди", form: "Открыта форма", dirty: "Есть несохранённый ввод",
+  sending: "Идёт отправка", unknown: "Состояние ввода неизвестно", loading: "Ждём готовности",
+  error: "Ошибка обновления", done: "Обновление выполнено",
+};
+function versions(d) {
+  const target = d.options.target;
+  const label = d.app === "scada" ? "JS" : "Flutter";
+  return [
+    "APK " + (d.apk || "—"),
+    label + " " + (d.build || "—"),
+    target && "Ожидается " + target + (d.build && target !== d.build ? " · расхождение" : ""),
+    d.online && (d.ready ? "Готов" : "Готовность не подтверждена"),
+    d.confirmed && "Подтверждено " + new Date(d.confirmed).toLocaleString("ru-RU"),
+    outcomes[d.outcome],
+  ].filter(Boolean).join("\n");
 }
 function render(data) {
   if (!el("editor").open) {
@@ -116,6 +134,7 @@ function render(data) {
         (d.applied === d.revision ? " ✓ v" : " · ожидает v") + d.revision,
       d.online ? "В сети" : "Нет связи",
       d.online ? (screens[d.screen] ?? d.screen) : "—",
+      versions(d),
       d.last ? new Date(d.last).toLocaleString("ru-RU") : "Ещё не было",
     ];
     values.forEach((value, i) => {
@@ -128,7 +147,25 @@ function render(data) {
     button.textContent = "Настроить";
     button.dataset.device = d.device;
     button.onclick = () => edit(d);
-    row.insertCell().append(button);
+    const actions = row.insertCell();
+    actions.append(button);
+    const reload = document.createElement("button");
+    reload.textContent = d.app === "scada" ? "Обновить страницу" : "Обновить экран";
+    reload.disabled = !d.apk || d.applied !== d.revision || !["", "done", "error"].includes(d.outcome);
+    reload.dataset.device = d.device + "/reload";
+    reload.onclick = async () => {
+      reload.disabled = true;
+      try {
+        await request("/" + encodeURIComponent(d.device) + "/reload", "POST",
+          {cursor: d.cursor, revision: d.revision});
+        await refresh();
+      } catch (error) {
+        el("sync").className = "fail";
+        el("sync").textContent = message(error);
+      }
+    };
+    actions.append(reload);
+    if (focused === reload.dataset.device) reload.focus({preventScroll:true});
     if (focused === d.device) button.focus({ preventScroll: true });
   }
 }
@@ -176,7 +213,7 @@ async function change(remove) {
   )
     return;
   const app = el("app").value;
-  const options = {interval: Number(el("interval").value)};
+  const options = {target: el("target").value.trim(), interval: Number(el("interval").value)};
   if (app === "scada") Object.assign(options, {
     server: el("server").value, orientation: el("orientation").value,
     sleep: !el("awake").checked, kiosk: el("kiosk").checked,

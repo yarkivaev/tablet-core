@@ -16,10 +16,16 @@ public final class TabletRegistry {
     private final SharedPreferences store;
     private final String base;
     private final String app;
+    private final String version;
 
     public TabletRegistry(Context context, String base, String app) {
         if (!base.startsWith("https://") && !"http://10.0.2.2:8787".equals(base)) {
             throw new IllegalArgumentException("HTTPS required");
+        }
+        try {
+            version = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);
         }
         this.app = app;
         this.base = base;
@@ -35,6 +41,10 @@ public final class TabletRegistry {
     }
 
     public Map<String,String> sync(String screen, boolean retry, String applied) throws IOException {
+        return sync(screen, retry, applied, null);
+    }
+
+    public Map<String,String> sync(String screen, boolean retry, String applied, Map<String,String> report) throws IOException {
         Map<String,String> state = new HashMap<>();
         if (store.getBoolean("blocked", false) && !retry) {
             state.put("blocked", "true");
@@ -54,6 +64,12 @@ public final class TabletRegistry {
             if (!pending || enroll) {
                 JSONObject body = new JSONObject();
                 if (!enroll) body.put("screen", screen).put("responsive", true).put("applied", applied == null ? 0 : Integer.parseInt(applied));
+                if (!enroll && report != null) {
+                    body.put("apk", version).put("ready", "true".equals(report.get("ready")));
+                    for (String key : new String[]{"command","outcome","build"}) {
+                        body.put(key, report.get(key));
+                    }
+                }
                 c.setRequestMethod("POST");
                 c.setRequestProperty("Content-Type", "application/json");
                 c.setDoOutput(true);
@@ -78,6 +94,8 @@ public final class TabletRegistry {
                     state.put("code", code);
                 } else {
                     if (!app.equals(data.getString("app"))) throw new IOException("Wrong application");
+                    state.put("reload", data.optString("reload", ""));
+                    state.put("apk", version);
                     state.put("revision", data.getString("revision"));
                     JSONObject options = data.getJSONObject("options");
                     for (String key : new String[]{"interval","server","kiosk","sleep","orientation"}) {

@@ -27,7 +27,13 @@ const schema = `CREATE TABLE IF NOT EXISTS tablet_installations (
 ALTER TABLE tablet_installations
  ADD COLUMN IF NOT EXISTS app text NOT NULL DEFAULT 'fact',
  ADD COLUMN IF NOT EXISTS options jsonb NOT NULL DEFAULT '{}',
- ADD COLUMN IF NOT EXISTS applied integer NOT NULL DEFAULT 0`
+ ADD COLUMN IF NOT EXISTS applied integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS command text NOT NULL DEFAULT gen_random_uuid()::text,
+ ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS apk text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS build text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS ready boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS confirmed timestamptz`
 
 func openDB(dsn string) (*sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
@@ -63,6 +69,12 @@ func storageError(w http.ResponseWriter, err error) {
 
 type installation struct {
 	configuration
+	Cursor     string     `json:"cursor"`
+	Outcome    string     `json:"outcome"`
+	APK        string     `json:"apk"`
+	Build      string     `json:"build"`
+	Ready      bool       `json:"ready"`
+	Confirmed  *time.Time `json:"confirmed"`
 	Last       *time.Time `json:"last"`
 	Screen     string     `json:"screen"`
 	Responsive bool       `json:"responsive"`
@@ -70,7 +82,7 @@ type installation struct {
 }
 
 func (s *registry) snapshot(r *http.Request) ([]installation, error) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT device,profile,revision,app,options,applied,last_seen,screen,responsive
+	rows, err := s.db.QueryContext(r.Context(), `SELECT device,profile,revision,app,options,applied,last_seen,screen,responsive,command,outcome,apk,build,ready,confirmed
  FROM tablet_installations WHERE device IS NOT NULL ORDER BY device`)
 	if err != nil {
 		return nil, err
@@ -79,7 +91,7 @@ func (s *registry) snapshot(r *http.Request) ([]installation, error) {
 	out := []installation{}
 	for rows.Next() {
 		var d installation
-		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.App, &d.Options, &d.Applied, &d.Last, &d.Screen, &d.Responsive); err != nil {
+		if err := rows.Scan(&d.Device, &d.Profile, &d.Revision, &d.App, &d.Options, &d.Applied, &d.Last, &d.Screen, &d.Responsive, &d.Cursor, &d.Outcome, &d.APK, &d.Build, &d.Ready, &d.Confirmed); err != nil {
 			return nil, err
 		}
 		d.Online = d.Last != nil && s.now().Sub(*d.Last) < 90*time.Second

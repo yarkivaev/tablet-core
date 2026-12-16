@@ -43,6 +43,7 @@
               <th>Назначение</th>
               <th>Связь</th>
               <th>Экран</th>
+              <th>Версии и готовность</th>
               <th>Последний сигнал</th>
               <th></th>
             </tr>
@@ -98,6 +99,7 @@
         <label><input type="checkbox" id="awake"> Не выключать экран</label>
         <label><input type="checkbox" id="kiosk"> Режим киоска, если разрешён MDM</label>
       </div>
+      <label>Ожидаемая сборка для сверки<input id="target" maxlength="96" pattern="[a-zA-Z0-9_.+\-]*" placeholder="Не задана"></label>
       <label>Интервал связи, секунд<input type="number" id="interval" min="3" max="60" required></label>
       <p class="hint" id="note"></p>
       <p role="alert" id="error"></p>

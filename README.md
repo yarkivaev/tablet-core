@@ -63,3 +63,19 @@ This loopback development server stores hashed installation credentials and pair
 The dependency-free Android adapter lives in android/TabletRegistry.java. Both applications vendor the same source and send X-Tablet-App during enrollment (fact or scada). The application is bound to the pairing code. A profile is the workplace or machine ID. The next heartbeat acknowledges the revision applied on the device. An active operator can defer a new workplace until logout. SCADA only opens machines compiled from the HMI DSL and a server chosen from TABLET_HMI_ORIGINS. Kiosk operation requires device-owner policy. Unknown machines are blocked.
 
 With a green main commit, run deploy/central.sh using Go, GitHub CLI, glab, kubectl and crane on PATH. It uploads the Linux executable as an OCI layer to the private registry, pins its digest, provisions a retained PostgreSQL volume and generates separate credentials once. No runtime or cluster credentials are bundled. Use the existing central context. The gateway at /tablets/ checks the session with Authelia on each admin request and accepts only the admins group. API clients use /tablets/v1/. The metrics endpoint requires the distinct metrics bearer token. For rollback use kubectl --context central -n scada-prod-apps rollout undo deployment/tablet-core, or remove the new ingress on first deployment. Retain the PVC and Secret. Back up PostgreSQL before relying on it for production assignments.
+
+### Обновление экрана
+
+В реестре выберите «Обновить страницу» для SCADA или «Обновить экран» для ОК.
+Требуется клиент с поддержкой команд и подтверждённым назначением. В отсутствие
+связи запрос остаётся в очереди. Ожидаемая сборка используется для сверки,
+установка APK и публикация веб-интерфейса выполняются отдельно.
+ОК обновляет данные во Flutter, SCADA перечитывает тот же URL в WebView.
+Время готовности берётся на сервере при получении подтверждения клиента.
+
+POST к `v1/admin/devices/{id}/reload` принимает текущие cursor и revision из
+реестра. Изменение cursor атомарно. Повтор старого запроса возвращает 409.
+Устройство получает reload в ответ на heartbeat и возвращает command с тем же
+идентификатором, outcome, apk, build и ready. Промежуточные состояния form,
+dirty, sending, unknown и loading сохраняют команду. Только done с готовой
+сборкой или error завершают её. Содержимое полей ввода не передаётся.
