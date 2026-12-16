@@ -14,6 +14,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -107,6 +108,7 @@ func (s *registry) routes() http.Handler {
 	mux.HandleFunc("PUT /v1/admin/forms/{app}", s.saveForm)
 	mux.HandleFunc("GET /v1/admin/devices", s.list)
 	mux.HandleFunc("POST /v1/admin/devices/{id}/reload", s.reload)
+	mux.HandleFunc("DELETE /v1/admin/requests/{request}", s.reject)
 	mux.HandleFunc("POST /v1/enroll", s.enroll)
 	mux.HandleFunc("PUT /v1/admin/devices/{id}", s.assign)
 	mux.HandleFunc("DELETE /v1/admin/devices/{id}", s.revoke)
@@ -133,6 +135,19 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown client", 400)
 		return
 	}
+	var info hardware
+	if r.ContentLength != 0 && !decode(w, r, &info) {
+		return
+	}
+	if !info.valid() {
+		http.Error(w, "invalid device data", 400)
+		return
+	}
+	metadata, _ := json.Marshal(info)
+	peer := ""
+	if addr, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		peer = addr.Addr().Unmap().String()
+	}
 	now := s.now().Truncate(time.Microsecond)
 	token, code := secret(32), secret(6)
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -148,8 +163,8 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	result, err := tx.Exec(`INSERT INTO tablet_installations(token_hash,code_hash,expires,app)
- SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM tablet_installations WHERE device IS NULL)<256`, hash(token), hash(code), now.Add(5*time.Minute), app)
+	result, err := tx.Exec(`INSERT INTO tablet_installations(token_hash,code_hash,expires,app,hardware,peer,requested)
+ SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT count(*) FROM tablet_installations WHERE device IS NULL)<256`, hash(token), hash(code), now.Add(5*time.Minute), app, string(metadata), peer, now)
 	if err != nil {
 		storageError(w, err)
 		return
@@ -199,8 +214,8 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var body struct {
-		Code, Profile, App string
-		Options            *settings
+		Code, Profile, App, Request string
+		Options                     *settings
 	}
 	if !decode(w, r, &body) {
 		return
@@ -221,7 +236,12 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	if body.Options == nil && body.Code != "" && !definition.accepts(nil) {
+	if body.Code != "" && body.Request != "" {
+		http.Error(w, "choose one pairing method", 400)
+		return
+	}
+	pairing := body.Code != "" || body.Request != ""
+	if body.Options == nil && pairing && !definition.accepts(nil) {
 		http.Error(w, "missing settings", 400)
 		return
 	}
@@ -241,9 +261,9 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		options = string(encoded)
 	}
 	var result sql.Result
-	if body.Code != "" {
-		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL,options=coalesce($6::jsonb,options)
- WHERE code_hash=$3 AND expires>$4 AND device IS NULL AND app=$5`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now(), body.App, options)
+	if pairing {
+		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL,request_id=NULL,peer='',hardware='{}',last_seen=NULL,options=coalesce($6::jsonb,options)
+ WHERE (($7='' AND code_hash=$3) OR ($7<>'' AND request_id=$7 AND last_seen>$4::timestamptz-interval '45 seconds')) AND expires>$4 AND device IS NULL AND app=$5`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now(), body.App, options, body.Request)
 	} else {
 		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET profile=$2, options=coalesce($4::jsonb,options),revision=revision+(profile<>$2 OR options<>coalesce($4::jsonb,options))::int WHERE device=$1 AND app=$3`, id, body.Profile, body.App, options)
 	}
@@ -346,6 +366,10 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	if cfg.Device == "" {
 		if !s.now().Before(expires) {
 			http.Error(w, "expired", 410)
+			return
+		}
+		if _, err := s.db.ExecContext(r.Context(), "UPDATE tablet_installations SET last_seen=$2 WHERE token_hash=$1 AND device IS NULL", hash(token), s.now()); err != nil {
+			storageError(w, err)
 			return
 		}
 		w.WriteHeader(202)

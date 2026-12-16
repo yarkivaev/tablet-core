@@ -289,3 +289,27 @@ td small { overflow-wrap: anywhere; }
 #designer fieldset button { justify-self: end; color: #9c3124; }
 #designer textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 #schemaError { color: #9c3124; }
+#inbox { margin: 24px 0 32px; }
+#inbox h2 { font-size: 20px; }
+#inbox p { font-size: 14px; color: #455971; margin: 4px 0 14px; }
+#requests article {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+#requests article + article { border-top: 1px solid var(--line); }
+#requests span { display: block; font-size: 14px; color: #455971; margin-top: 3px; }
+#requests article > div:last-child { display: flex; gap: 8px; flex-wrap: wrap; }
+#requests button:first-child { color: var(--blue); font-weight: 600; }
+#requests button:disabled { color: #59687a; background: #eef1f5; }
+#requests button:last-child { color: #a32431; border-color: transparent; }
+#review { color: #254c79; overflow-wrap: anywhere; margin-top: 12px; }
+@media(max-width: 1000px) {
+  #requests article { grid-template-columns: 1fr 1fr; }
+}
+@media(max-width: 600px) {
+  #requests article { grid-template-columns: 1fr; }
+}

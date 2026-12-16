@@ -17,6 +17,7 @@ public final class TabletRegistry {
     private final String base;
     private final String app;
     private final String version;
+    private final int width, height;
 
     public TabletRegistry(Context context, String base, String app) {
         if (!base.startsWith("https://") && !"http://10.0.2.2:8787".equals(base)) {
@@ -27,9 +28,38 @@ public final class TabletRegistry {
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
             throw new IllegalStateException(e);
         }
+        android.util.DisplayMetrics pixels = context.getResources().getDisplayMetrics();
+        width = pixels.widthPixels;
+        height = pixels.heightPixels;
         this.app = app;
         this.base = base;
         store = context.getSharedPreferences("tablet-core", Context.MODE_PRIVATE);
+    }
+
+    // Only a hint for the administrator. Do not collect MAC, serial, SSID or Android ID.
+    private static String localAddress() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> networks = java.net.NetworkInterface.getNetworkInterfaces();
+            String candidate = "";
+            while (networks != null && networks.hasMoreElements()) {
+                java.net.NetworkInterface network = networks.nextElement();
+                java.util.Enumeration<java.net.InetAddress> addresses = network.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    java.net.InetAddress address = addresses.nextElement();
+                    if (address instanceof java.net.Inet4Address && address.isSiteLocalAddress()) {
+                        if (network.getName().startsWith("wlan")) return address.getHostAddress();
+                        candidate = address.getHostAddress();
+                    }
+                }
+            }
+            return candidate;
+        } catch (java.net.SocketException | RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private static String label(String raw) {
+        return raw != null && raw.matches("[\\p{L}\\p{N} ._()+/-]{1,80}") ? raw : "";
     }
 
     public boolean registered() {
@@ -63,6 +93,9 @@ public final class TabletRegistry {
             if (!enroll) c.setRequestProperty("Authorization", "Bearer " + token);
             if (!pending || enroll) {
                 JSONObject body = new JSONObject();
+                if (enroll) body.put("brand", label(android.os.Build.MANUFACTURER))
+                    .put("model", label(android.os.Build.MODEL)).put("android", android.os.Build.VERSION.RELEASE)
+                    .put("apk", version).put("width", width).put("height", height).put("localIp", localAddress());
                 if (!enroll) body.put("screen", screen).put("responsive", true).put("applied", applied == null ? 0 : Integer.parseInt(applied));
                 if (!enroll && report != null) {
                     body.put("apk", version).put("ready", "true".equals(report.get("ready")));
@@ -78,7 +111,11 @@ public final class TabletRegistry {
                 }
             }
             int status = c.getResponseCode();
-            if (!enroll && (status == 401 || status == 410)) {
+            if (pending && status == 410) {
+                // Expiration is distinct from explicit rejection or revocation (401).
+                save(store.edit().clear());
+                throw new IOException("Enrollment expired, requesting a new code");
+            } else if (!enroll && (status == 401 || status == 410)) {
                 save(store.edit().clear().putBoolean("blocked", true));
                 state.put("blocked", "true");
             } else if (!enroll && pending && status == 202) {

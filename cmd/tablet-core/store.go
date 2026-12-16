@@ -25,6 +25,10 @@ const schema = `CREATE TABLE IF NOT EXISTS tablet_installations (
  OR (device IS NOT NULL AND code_hash IS NULL AND profile IS NOT NULL))
 );
 ALTER TABLE tablet_installations
+ ADD COLUMN IF NOT EXISTS request_id text DEFAULT gen_random_uuid()::text,
+ ADD COLUMN IF NOT EXISTS requested timestamptz NOT NULL DEFAULT now(),
+ ADD COLUMN IF NOT EXISTS hardware jsonb NOT NULL DEFAULT '{}',
+ ADD COLUMN IF NOT EXISTS peer text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS app text NOT NULL DEFAULT 'fact',
  ADD COLUMN IF NOT EXISTS options jsonb NOT NULL DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS applied integer NOT NULL DEFAULT 0,
@@ -34,6 +38,7 @@ ALTER TABLE tablet_installations
  ADD COLUMN IF NOT EXISTS build text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS ready boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS confirmed timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS pending_request_id ON tablet_installations (request_id) WHERE device IS NULL;
 CREATE TABLE IF NOT EXISTS tablet_forms (app text PRIMARY KEY, definition jsonb NOT NULL)`
 
 func openDB(dsn string) (*sql.DB, error) {
@@ -111,8 +116,7 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	var pending int
-	err = s.db.QueryRowContext(r.Context(), `SELECT count(*) FROM tablet_installations WHERE device IS NULL AND expires>$1`, s.now()).Scan(&pending)
+	pending, err := s.requests(r)
 	if err != nil {
 		storageError(w, err)
 		return
@@ -126,5 +130,5 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		}
 		forms[app] = f
 	}
-	reply(w, 200, map[string]any{"forms": forms, "devices": devices, "origins": hmiOrigins(), "servers": map[string][]string{"scada": hmiOrigins(), "fact": factServers()}, "pending": pending})
+	reply(w, 200, map[string]any{"forms": forms, "devices": devices, "origins": hmiOrigins(), "servers": map[string][]string{"scada": hmiOrigins(), "fact": factServers()}, "pending": len(pending), "requests": pending})
 }

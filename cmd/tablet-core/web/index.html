@@ -31,11 +31,16 @@
       <div class="line">
         <h1>Планшеты</h1>
         <button id="configure">Поля и серверы</button>
-        <button class="primary" id="add">＋ Подключить планшет</button>
+        <button class="primary" id="add">Подключить по коду</button>
       </div>
       <div class="line sub">
         <span id="counts"></span><span id="sync" role="status"></span>
       </div>
+      <section id="inbox" aria-labelledby="inboxTitle" hidden>
+        <h2 id="inboxTitle">Заявки на регистрацию</h2>
+        <p>Сверьте данные с MDM. Модель и локальный IP сообщает приложение.</p>
+        <div class="sheet" id="requests"></div>
+      </section>
       <div class="sheet">
         <table>
           <thead>
@@ -54,7 +59,7 @@
         <div id="empty" hidden>
           <strong>Нет подключённых планшетов</strong>
           <p>
-            Откройте приложение на планшете и введите его код при подключении.
+            Откройте приложение на планшете. Заявка появится здесь автоматически.
           </p>
         </div>
       </div>
@@ -67,6 +72,7 @@
   <dialog id="editor" aria-labelledby="heading">
     <form id="assign">
       <h2 id="heading"></h2>
+      <p id="review" hidden></p>
       <label id="pair"
         >Код с экрана планшета<input
           id="code"

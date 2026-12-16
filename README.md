@@ -108,3 +108,9 @@ boolean, select. Клиент получает объект options.values с т
 значениями при синхронизации. Не храните в нём секреты. Клиент должен знать,
 как применить соответствующие ключи. Поля протокола регистрации и базовые
 ограничения на адреса не меняются через конструктор.
+
+### Review a registration without reading the screen
+
+Open the Authelia-protected register. An unassigned installation appears for five minutes. Compare the model, local IP, app, Android version, display size and timestamps with your independent MDM inventory after a targeted installation. These client hints are unverified. The connection address may be a proxy. Never approve an unexpected or ambiguous request. No serial number, MAC, Android ID, token or pairing code is displayed.
+
+An authorized administrator can use **Назначить** after the tablet polls and within 45 seconds of its last contact. The existing assignment endpoint accepts a one-use `request` UUID instead of `code`; it checks the application and expiry atomically. **Отклонить** deletes only that pending request. Expired codes can be renewed by the updated Android adapter. A rejection or revocation requires explicit action on the tablet. Older clients can still pair by code.

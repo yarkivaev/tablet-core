@@ -3,6 +3,7 @@ const route = "./v1/admin/devices";
 const sso = document.documentElement.dataset.auth === "forward_auth";
 let key = "";
 let editing = false;
+let selected = null;
 let servers = {}, forms = {};
 let generation = 0;
 const screens = {
@@ -17,7 +18,7 @@ const screens = {
   startup: "Запуск",
 };
 async function request(path, method = "GET", body) {
-  const result = await fetch(path.startsWith("forms/") ? "./v1/admin/" + path : route + path, {
+  const result = await fetch(path.startsWith("forms/") || path.startsWith("requests/") ? "./v1/admin/" + path : route + path, {
     method,
     headers: {
       ...(sso ? {"X-Tablet-Request":"admin"} : {Authorization:"Bearer "+key}),
@@ -42,6 +43,8 @@ async function request(path, method = "GET", body) {
     throw new Error(result.status === 409 ? "Форма изменилась. Откройте её заново." : "Проверьте адреса, ключи полей и значения по умолчанию.");
   if (result.status === 409)
     throw new Error(method === "POST" ? "Состояние изменилось. Обновите реестр." : "Имя уже занято. Выберите другое.");
+  if (result.status === 404 && (path.startsWith("requests/") || body?.request))
+    throw new Error("Заявка закрыта или планшет потерял связь. Проверьте список заявок.");
   if (result.status === 404)
     throw new Error(
       editing
@@ -99,20 +102,23 @@ function fields(selected = "", values = {}) {
   el("place").placeholder = scada ? "cm7" : "OTC-1";
 }
 el("app").onchange = () => fields();
-function edit(device) {
+function edit(device, entry = null) {
+  selected = entry;
+  el("review").hidden = !entry;
+  el("review").textContent = entry ? identity(entry) + " · " + (entry.info.localIp || entry.peer) + " · № " + entry.id.slice(0,8) : "";
   editing = !!device;
   el("heading").textContent = editing
     ? "Настройки планшета"
     : "Подключение планшета";
   el("save").textContent = editing ? "Сохранить" : "Подключить";
-  el("pair").hidden = editing;
-  el("code").required = !editing;
+  el("pair").hidden = editing || !!entry;
+  el("code").required = !editing && !entry;
   el("code").value = el("error").textContent = "";
   el("device").value = device?.device ?? "";
   el("device").readOnly = editing;
   el("place").value = device?.profile ?? "";
-  el("app").value = device?.app || "fact";
-  el("app").disabled = editing;
+  el("app").value = device?.app || entry?.app || "fact";
+  el("app").disabled = editing || !!entry;
   const options = device?.options || {};
   el("target").value = options.target || "";
   el("interval").value = options.interval || 8;
@@ -121,11 +127,11 @@ function edit(device) {
   el("kiosk").checked = options.orientation ? options.kiosk : true;
   fields(options.server, options.values);
   el("remove").hidden = !editing;
-  el("note").textContent = editing
+  el("note").textContent = entry ? "Убедитесь, что заявка пришла с нужного планшета. После подключения он получит доступ к назначенному экрану." : editing
     ? "При активной сессии новое назначение может примениться после выхода оператора."
     : "Код действует 5 минут. Для имени используйте строчные латинские буквы и цифры, например tablet-01.";
   el("editor").showModal();
-  el(editing ? "place" : "code").focus();
+  el(editing ? "place" : entry ? "device" : "code").focus();
 }
 const outcomes = {
   queued: "Команда в очереди", form: "Открыта форма", dirty: "Есть несохранённый ввод",
@@ -144,12 +150,66 @@ function versions(d) {
     outcomes[d.outcome],
   ].filter(Boolean).join("\n");
 }
+function identity({info}) {
+  return [info.brand, info.model].filter(Boolean).join(" ") || "Модель неизвестна";
+}
+function renderRequests(entries) {
+  const list = el("requests");
+  el("inbox").hidden = !entries.length;
+  const focused = list.contains(document.activeElement) ? document.activeElement.id : "";
+  const rows = entries.map(entry => {
+    const {id, info, peer, app} = entry;
+    const row = document.createElement("article");
+    const time = value => new Date(value).toLocaleTimeString("ru-RU");
+    function column(title, ...lines) {
+      const box = document.createElement("div");
+      const heading = document.createElement("strong");
+      heading.textContent = title;
+      box.append(heading);
+      for (const line of lines.filter(Boolean)) {
+        const text = document.createElement("span");
+        text.textContent = line;
+        box.append(text);
+      }
+      row.append(box);
+    }
+    column(identity(entry), app === "scada" ? "SCADA" : "Оперативный контроль",
+      [info.android && "Android " + info.android, info.apk && "APK " + info.apk,
+       info.width && info.height && info.width + " × " + info.height].filter(Boolean).join(" · "));
+    column(info.localIp || "Локальный IP неизвестен", "IP соединения · " + (peer || "—"),
+      "Заявка № " + id.slice(0,8));
+    column("Получена в " + time(entry.created),
+      entry.last ? "Связь в " + time(entry.last) : "Ждём ответа планшета", "Действует до " + time(entry.expires));
+    const buttons = document.createElement("div");
+    const approve = document.createElement("button");
+    approve.id = "approve-" + id;
+    approve.textContent = "Назначить";
+    approve.disabled = !entry.active;
+    approve.onclick = () => edit(null, entry);
+    const reject = document.createElement("button");
+    reject.id = "reject-" + id;
+    reject.textContent = "Отклонить";
+    reject.onclick = async () => {
+      if (!confirm("Отклонить заявку № " + id.slice(0,8) + " от " + identity(entry) + "? Для повторной заявки потребуется действие на планшете.")) return;
+      try {
+        await request("requests/" + id, "DELETE");
+        await refresh();
+      } catch (error) { alert(message(error)); }
+    };
+    buttons.append(approve, reject);
+    row.append(buttons);
+    return row;
+  });
+  list.replaceChildren(...rows);
+  if (focused) el(focused)?.focus({preventScroll:true});
+}
 function render(data) {
   if (!el("editor").open && !el("designer").open) {
     forms = data.forms || {};
     servers = data.servers || {scada: data.origins};
     fields();
   }
+  renderRequests(data.requests || []);
   el("counts").textContent =
     "В сети " +
     data.devices.filter((d) => d.online).length +
@@ -265,7 +325,8 @@ async function change(remove) {
     sleep: !el("awake").checked, kiosk: el("kiosk").checked,
   });
   const data = { app, options, profile: el("place").value };
-  if (!editing && !remove) {
+  if (selected) data.request = selected.id;
+  else if (!editing && !remove) {
     data.code = el("code").value.replace(/\s/g, "");
     if (!/^[a-f0-9]{12}$/i.test(data.code)) {
       el("error").textContent = "Введите все 12 символов кода.";
