@@ -1,0 +1,30 @@
+name: Tablet Core
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Use the native PostgreSQL binaries
+        run: echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+      - name: Check shell scripts and browser code
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          node --check cmd/tablet-core/web/app.js
+      - name: Test the registry, authorization and Java client
+        run: make test-fast
