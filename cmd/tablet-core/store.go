@@ -33,7 +33,8 @@ ALTER TABLE tablet_installations
  ADD COLUMN IF NOT EXISTS apk text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS build text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS ready boolean NOT NULL DEFAULT false,
- ADD COLUMN IF NOT EXISTS confirmed timestamptz`
+ ADD COLUMN IF NOT EXISTS confirmed timestamptz;
+CREATE TABLE IF NOT EXISTS tablet_forms (app text PRIMARY KEY, definition jsonb NOT NULL)`
 
 func openDB(dsn string) (*sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
@@ -116,5 +117,14 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
-	reply(w, 200, map[string]any{"devices": devices, "origins": hmiOrigins(), "servers": map[string][]string{"scada": hmiOrigins(), "fact": factServers()}, "pending": pending})
+	forms := map[string]form{}
+	for _, app := range []string{"fact", "scada"} {
+		f, err := s.form(r, app)
+		if err != nil {
+			storageError(w, err)
+			return
+		}
+		forms[app] = f
+	}
+	reply(w, 200, map[string]any{"forms": forms, "devices": devices, "origins": hmiOrigins(), "servers": map[string][]string{"scada": hmiOrigins(), "fact": factServers()}, "pending": pending})
 }

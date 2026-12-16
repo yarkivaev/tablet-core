@@ -278,3 +278,14 @@ td:nth-child(5) { white-space: pre-line; overflow-wrap: anywhere; line-height: 1
 td:last-child button { display: block; margin: 5px 0 5px auto; }
 
 td small { overflow-wrap: anywhere; }
+#registry h1 { margin-right: auto; }
+#registry > .line { flex-wrap: wrap; }
+#designer { width: min(680px, 94%); }
+#designer fieldset {
+  border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 14px 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px,100%),1fr)); gap: 14px;
+}
+#designer fieldset label { margin: 0; min-width: 0; }
+#designer fieldset button { justify-self: end; color: #9c3124; }
+#designer textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+#schemaError { color: #9c3124; }

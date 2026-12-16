@@ -25,12 +25,13 @@ import (
 var version = regexp.MustCompile(`^[a-zA-Z0-9_.+-]{0,96}$`)
 
 type settings struct {
-	Target      string `json:"target,omitempty"`
-	Interval    int    `json:"interval"`
-	Server      string `json:"server"`
-	Orientation string `json:"orientation"`
-	Sleep       bool   `json:"sleep"`
-	Kiosk       bool   `json:"kiosk"`
+	Values      map[string]any `json:"values,omitempty"`
+	Target      string         `json:"target,omitempty"`
+	Interval    int            `json:"interval"`
+	Server      string         `json:"server"`
+	Orientation string         `json:"orientation"`
+	Sleep       bool           `json:"sleep"`
+	Kiosk       bool           `json:"kiosk"`
 }
 
 func (o *settings) Scan(value any) error { return json.Unmarshal(value.([]byte), o) }
@@ -67,7 +68,11 @@ var profile = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 var name = regexp.MustCompile("^[a-z][a-z0-9_.-]{0,47}$")
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	limit := int64(4096)
+	if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+		limit = 65536
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid JSON", 400)
@@ -99,6 +104,7 @@ func (s *registry) routes() http.Handler {
 	for _, file := range []string{"app.js", "style.css", "icon.svg"} {
 		mux.Handle("GET /web/"+file, files)
 	}
+	mux.HandleFunc("PUT /v1/admin/forms/{app}", s.saveForm)
 	mux.HandleFunc("GET /v1/admin/devices", s.list)
 	mux.HandleFunc("POST /v1/admin/devices/{id}/reload", s.reload)
 	mux.HandleFunc("POST /v1/enroll", s.enroll)
@@ -127,7 +133,7 @@ func (s *registry) enroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown client", 400)
 		return
 	}
-	now := s.now()
+	now := s.now().Truncate(time.Microsecond)
 	token, code := secret(32), secret(6)
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -210,13 +216,22 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid application or machine", 400)
 		return
 	}
+	definition, err := s.form(r, body.App)
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	if body.Options == nil && body.Code != "" && !definition.accepts(nil) {
+		http.Error(w, "missing settings", 400)
+		return
+	}
 	var options any
 	if o := body.Options; o != nil {
-		valid := version.MatchString(o.Target) && o.Interval >= 3 && o.Interval <= 60
+		valid := definition.accepts(o.Values) && version.MatchString(o.Target) && o.Interval >= 3 && o.Interval <= 60
 		if body.App == "scada" {
-			valid = valid && (o.Orientation == "landscape" || o.Orientation == "portrait") && o.Server != "" && slices.Contains(hmiOrigins(), o.Server)
+			valid = valid && (o.Orientation == "landscape" || o.Orientation == "portrait") && o.Server != "" && (slices.Contains(hmiOrigins(), o.Server) || slices.Contains(definition.Servers, o.Server))
 		} else {
-			valid = valid && (o.Server == "" || slices.Contains(factServers(), o.Server)) && o.Orientation == "" && !o.Kiosk && !o.Sleep
+			valid = valid && (o.Server == "" || slices.Contains(factServers(), o.Server) || slices.Contains(definition.Servers, o.Server)) && o.Orientation == "" && !o.Kiosk && !o.Sleep
 		}
 		if !valid {
 			http.Error(w, "invalid settings", 400)
@@ -226,7 +241,6 @@ func (s *registry) assign(w http.ResponseWriter, r *http.Request) {
 		options = string(encoded)
 	}
 	var result sql.Result
-	var err error
 	if body.Code != "" {
 		result, err = s.db.ExecContext(r.Context(), `UPDATE tablet_installations SET device=$1,profile=$2,revision=1,code_hash=NULL,options=coalesce($6::jsonb,options)
  WHERE code_hash=$3 AND expires>$4 AND device IS NULL AND app=$5`, id, body.Profile, hash(strings.ToLower(body.Code)), s.now(), body.App, options)

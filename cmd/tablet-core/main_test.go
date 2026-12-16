@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestLifecycle(t *testing.T) {
-	now := time.Now()
+	now := time.Now().Truncate(time.Second).Add(999 * time.Nanosecond)
 	s := &registry{admin: "admin", db: testDB(t), now: func() time.Time { return now }}
 	handler := s.routes()
 	call := func(method, path, key, body string, status int) string {
@@ -154,7 +155,7 @@ func TestBothApps(t *testing.T) {
 					if err := json.Unmarshal([]byte(call("GET", "/v1/me", pair.Token, "", 200)), &cfg); err != nil {
 						t.Fatal(err)
 					}
-					if cfg.App != app || cfg.Options != o || cfg.Revision != i+1 || cfg.Profile != place {
+					if cfg.App != app || !reflect.DeepEqual(cfg.Options, o) || cfg.Revision != i+1 || cfg.Profile != place {
 						t.Fatal(cfg)
 					}
 					heartbeat, _ := json.Marshal(map[string]any{"applied": cfg.Revision, "screen": "settings", "responsive": true})

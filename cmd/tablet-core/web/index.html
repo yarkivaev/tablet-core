@@ -30,6 +30,7 @@
     <section id="registry" hidden>
       <div class="line">
         <h1>Планшеты</h1>
+        <button id="configure">Поля и серверы</button>
         <button class="primary" id="add">＋ Подключить планшет</button>
       </div>
       <div class="line sub">
@@ -93,7 +94,9 @@
           placeholder="OTC-1"
           title="До 40 знаков. Латинские буквы, цифры, дефис, точка и подчёркивание."
       /></label>
-      <label id="destination">Сервер приложения<select id="server"></select></label>
+      <label id="destination">Адрес сервера<input id="server" type="url" list="suggestions" required autocomplete="off"></label>
+      <datalist id="suggestions"></datalist>
+      <p class="hint" id="serverHelp"></p>
       <div id="hmi" hidden>
         <label>Ориентация<select id="orientation"><option value="landscape">Альбомная</option><option value="portrait">Книжная</option></select></label>
         <label><input type="checkbox" id="awake"> Не выключать экран</label>
@@ -101,6 +104,7 @@
       </div>
       <label>Ожидаемая сборка для сверки<input id="target" maxlength="96" pattern="[a-zA-Z0-9_.+\-]*" placeholder="Не задана"></label>
       <label>Интервал связи, секунд<input type="number" id="interval" min="3" max="60" required></label>
+      <div id="extras"></div>
       <p class="hint" id="note"></p>
       <p role="alert" id="error"></p>
       <div class="actions">
@@ -110,4 +114,39 @@
       </div>
     </form>
   </dialog>
+  <dialog id="designer" aria-labelledby="designerTitle">
+    <form id="definition">
+      <h2 id="designerTitle">Поля и серверы</h2>
+      <label>Приложение<select id="schemaApp">
+        <option value="fact">Оперативный контроль</option>
+        <option value="scada">SCADA</option>
+      </select></label>
+      <p class="hint">Изменения применятся при следующем сохранении карточки. Уже настроенные планшеты сохранят свои значения.</p>
+      <label>Дополнительные доверенные серверы<textarea id="destinations" rows="3" placeholder="Один адрес на строку"></textarea></label>
+      <p id="baseServers" class="hint"></p>
+      <h3>Дополнительные поля</h3>
+      <p class="hint">Ключ должен совпадать с именем параметра в приложении. Пароли и ключи доступа здесь хранить нельзя.</p>
+      <div id="fieldList"></div>
+      <button id="addField" type="button">＋ Добавить поле</button>
+      <p id="schemaError" role="alert"></p>
+      <div class="actions">
+        <button type="button" id="cancelSchema">Отмена</button>
+        <button class="primary" id="saveSchema">Сохранить форму</button>
+      </div>
+    </form>
+  </dialog>
+  <template id="fieldTemplate">
+    <fieldset>
+      <label>Название<input class="caption" required maxlength="60"></label>
+      <label>Ключ<input class="key" required pattern="[a-z][A-Za-z0-9_]{0,39}" placeholder="refreshRate"></label>
+      <label>Тип<select class="kind">
+        <option value="text">Текст</option><option value="number">Число</option>
+        <option value="boolean">Переключатель</option><option value="select">Список</option>
+      </select></label>
+      <label>По умолчанию<input class="initial"></label>
+      <label class="choices">Варианты через запятую<input></label>
+      <label><input type="checkbox" class="required"> Обязательное</label>
+      <button type="button">Удалить поле</button>
+    </fieldset>
+  </template>
 </html>

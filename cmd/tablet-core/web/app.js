@@ -3,7 +3,7 @@ const route = "./v1/admin/devices";
 const sso = document.documentElement.dataset.auth === "forward_auth";
 let key = "";
 let editing = false;
-let servers = {};
+let servers = {}, forms = {};
 let generation = 0;
 const screens = {
   hmi: "Экран машины",
@@ -17,7 +17,7 @@ const screens = {
   startup: "Запуск",
 };
 async function request(path, method = "GET", body) {
-  const result = await fetch(route + path, {
+  const result = await fetch(path.startsWith("forms/") ? "./v1/admin/" + path : route + path, {
     method,
     headers: {
       ...(sso ? {"X-Tablet-Request":"admin"} : {Authorization:"Bearer "+key}),
@@ -26,6 +26,7 @@ async function request(path, method = "GET", body) {
     body: JSON.stringify(body),
   });
   if (sso && (result.status === 401 || result.status === 403)) {
+    el("designer").close();
     el("devices").replaceChildren();
     el("registry").hidden = true;
     el("editor").close();
@@ -37,6 +38,8 @@ async function request(path, method = "GET", body) {
     logout();
     throw new Error("Ключ не принят. Проверьте его и повторите вход.");
   }
+  if (path.startsWith("forms/") && !result.ok)
+    throw new Error(result.status === 409 ? "Форма изменилась. Откройте её заново." : "Проверьте адреса, ключи полей и значения по умолчанию.");
   if (result.status === 409)
     throw new Error(method === "POST" ? "Состояние изменилось. Обновите реестр." : "Имя уже занято. Выберите другое.");
   if (result.status === 404)
@@ -49,9 +52,10 @@ async function request(path, method = "GET", body) {
     throw new Error(
       "Не удалось выполнить запрос. Проверьте данные и подключение.",
     );
-  if (method === "GET") return result.json();
+  if (result.status === 200) return result.json();
 }
 function logout() {
+  el("designer").close();
   generation++;
   key = "";
   el("editor").close();
@@ -60,14 +64,34 @@ function logout() {
   el("devices").replaceChildren();
   el("token").focus();
 }
-function fields(selected = "") {
-  const urls = servers[el("app").value] || [];
-  el("destination").hidden = !urls.length && !selected;
-  el("server").required = !!urls.length || !!selected;
-  el("server").replaceChildren(...urls.map(url => new Option(url, url)));
-  if (selected) {
-    if (!urls.includes(selected)) el("server").add(new Option("Выберите доступный сервер", ""));
-    el("server").value = urls.includes(selected) ? selected : "";
+function destinations(app) {
+  return [...new Set([...(servers[app] || []), ...(forms[app]?.servers || [])])];
+}
+function fields(selected = "", values = {}) {
+  const app = el("app").value;
+  const urls = destinations(app);
+  el("suggestions").replaceChildren(...urls.map(url => new Option(url, url)));
+  el("server").value = selected || urls[0] || "";
+  el("serverHelp").textContent = app === "fact" ?
+    "HTTPS-адрес приложения с путём /fact. Вход через Authelia на этом же сервере." :
+    "Укажите адрес с портом без пути. Для локального IP допустим HTTP.";
+  el("extras").replaceChildren();
+  for (const f of forms[app]?.fields || []) {
+    const label = document.createElement("label");
+    label.textContent = f.label;
+    const input = document.createElement(f.type === "select" ? "select" : "input");
+    input.dataset.key = f.key;
+    const value = values[f.key] ?? f.default;
+    if (f.type === "select") input.replaceChildren(new Option("Выберите значение", ""), ...f.choices.map(x => new Option(x,x)));
+    else input.type = f.type === "boolean" ? "checkbox" : f.type;
+    if (f.type === "number") input.step = "any";
+    if (f.type === "boolean") input.checked = value === true;
+    else {
+      input.value = value ?? "";
+      input.required = f.required;
+    }
+    label.append(input);
+    el("extras").append(label);
   }
   const scada = el("app").value === "scada";
   el("hmi").hidden = !scada;
@@ -95,7 +119,7 @@ function edit(device) {
   el("orientation").value = options.orientation || "landscape";
   el("awake").checked = !options.sleep;
   el("kiosk").checked = options.orientation ? options.kiosk : true;
-  fields(options.server);
+  fields(options.server, options.values);
   el("remove").hidden = !editing;
   el("note").textContent = editing
     ? "При активной сессии новое назначение может примениться после выхода оператора."
@@ -121,7 +145,8 @@ function versions(d) {
   ].filter(Boolean).join("\n");
 }
 function render(data) {
-  if (!el("editor").open) {
+  if (!el("editor").open && !el("designer").open) {
+    forms = data.forms || {};
     servers = data.servers || {scada: data.origins};
     fields();
   }
@@ -228,12 +253,19 @@ async function change(remove) {
     return;
   const app = el("app").value;
   const options = {server: el("server").value, target: el("target").value.trim(), interval: Number(el("interval").value)};
+  options.server = options.server.trim().replace(/\/$/, "");
+  if (app === "fact" && /^https:\/\/[^/]+$/.test(options.server)) options.server += "/fact";
+  options.values = {};
+  for (const input of el("extras").querySelectorAll("[data-key]")) {
+    if (input.type === "checkbox") options.values[input.dataset.key] = input.checked;
+    else if (input.value !== "") options.values[input.dataset.key] = input.type === "number" ? input.valueAsNumber : input.value;
+  }
   if (app === "scada") Object.assign(options, {
     orientation: el("orientation").value,
     sleep: !el("awake").checked, kiosk: el("kiosk").checked,
   });
   const data = { app, options, profile: el("place").value };
-  if (!editing) {
+  if (!editing && !remove) {
     data.code = el("code").value.replace(/\s/g, "");
     if (!/^[a-f0-9]{12}$/i.test(data.code)) {
       el("error").textContent = "Введите все 12 символов кода.";
@@ -242,6 +274,11 @@ async function change(remove) {
   }
   el("save").disabled = el("remove").disabled = true;
   try {
+    if (!remove && !destinations(app).includes(options.server)) {
+      if (!confirm("Добавить доверенный сервер " + options.server + " для этого приложения? На него будут отправляться данные операторов.")) return;
+      const f = forms[app];
+      forms[app] = await request("forms/" + app, "PUT", {...f, servers: [...(f.servers || []), options.server]});
+    }
     await request(
       "/" + encodeURIComponent(id),
       remove ? "DELETE" : "PUT",
@@ -263,3 +300,63 @@ el("remove").onclick = () => change(true);
 setInterval(() => {
   if (!el("registry").hidden) refresh();
 }, 5000);
+
+function appendField(f = {}) {
+  const row = el("fieldTemplate").content.firstElementChild.cloneNode(true);
+  const kind = row.querySelector(".kind");
+  const initial = row.querySelector(".initial");
+  row.querySelector(".caption").value = f.label || "";
+  row.querySelector(".key").value = f.key || "";
+  row.querySelector(".required").checked = f.required;
+  row.querySelector(".choices input").value = (f.choices || []).join(", ");
+  row.querySelector("button").onclick = () => row.remove();
+  kind.onchange = () => {
+    row.querySelector(".choices").hidden = kind.value !== "select";
+    initial.type = kind.value === "boolean" ? "checkbox" : kind.value === "number" ? "number" : "text";
+    initial.step = "any";
+    initial.value = "";
+  };
+  kind.value = f.type || "text";
+  kind.onchange();
+  if (kind.value === "boolean") initial.checked = f.default === true;
+  else initial.value = f.default ?? "";
+  el("fieldList").append(row);
+}
+function loadForm() {
+  const app = el("schemaApp").value;
+  const f = forms[app];
+  el("schemaError").textContent = "";
+  el("destinations").value = (f.servers || []).join("\n");
+  el("baseServers").textContent = servers[app]?.length ? "Серверы развёртывания · " + servers[app].join(", ") : "";
+  el("fieldList").replaceChildren();
+  (f.fields || []).forEach(appendField);
+}
+el("configure").onclick = () => { loadForm(); el("designer").showModal(); };
+el("schemaApp").onchange = loadForm;
+el("cancelSchema").onclick = () => el("designer").close();
+el("addField").onclick = () => { appendField(); el("fieldList").lastElementChild.querySelector("input").focus(); };
+el("definition").onsubmit = async event => {
+  event.preventDefault();
+  const app = el("schemaApp").value;
+  const fields = [...el("fieldList").children].map(row => {
+    const type = row.querySelector(".kind").value;
+    const f = {type, key: row.querySelector(".key").value, label: row.querySelector(".caption").value.trim(),
+      required: row.querySelector(".required").checked};
+    const initial = row.querySelector(".initial");
+    if (type === "boolean") f.default = initial.checked;
+    else if (initial.value !== "") f.default = type === "number" ? initial.valueAsNumber : initial.value;
+    if (type === "select") f.choices = row.querySelector(".choices input").value.split(",").map(x => x.trim());
+    return f;
+  });
+  const urls = el("destinations").value.split("\n").map(x => x.trim()).filter(Boolean);
+  el("saveSchema").disabled = true;
+  try {
+    forms[app] = await request("forms/" + app, "PUT", {revision: forms[app].revision, servers: urls, fields});
+    el("designer").close();
+    await refresh();
+  } catch (e) {
+    el("schemaError").textContent = message(e);
+  } finally {
+    el("saveSchema").disabled = false;
+  }
+};
