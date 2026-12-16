@@ -15,6 +15,7 @@ registry=registry.scada.svsokol.ru
 image="$registry/scada/operational_control/tablet-core"
 glab config get token --host gitlab.scada.svsokol.ru | crane auth login "$registry" --username yarkivaev --password-stdin
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$tmp/registry" ./cmd/tablet-core
+chmod 0555 "$tmp/registry"
 COPYFILE_DISABLE=1 tar -C "$tmp" -cf "$tmp/layer.tar" registry
 crane append --platform linux/amd64 -f "$tmp/layer.tar" -t "$image:$sha"
 digest=$(crane digest "$image:$sha")
