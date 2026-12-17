@@ -166,6 +166,9 @@ func main() {
 			time.Sleep(6 * time.Second)
 		}
 	}()
+	if os.Getenv("TABLET_METRICS_TOKEN") != "" {
+		go relay(items)
+	}
 	var hardware atomic.Value
 	hardware.Store("")
 	if os.Getenv("MDM_LOGIN") != "" {

@@ -14,7 +14,11 @@ import (
 	"time"
 )
 
+var androidCodes = []string{"boot", "connectivityChange", "lowBattery", "kioskCrashLoop", "appUninstalled"}
+
 type observation struct {
+	latest           map[string]int64
+	totals           map[string]int64
 	event            int64
 	ap               string
 	boot             int64
@@ -128,17 +132,27 @@ func (m *monitor) collect(items []target) string {
 		if m.read(d.Ref, "events", &events) {
 			emit("mdm_events_up", 1)
 			if a.event == 0 {
-				a.event = time.Now().Add(-10 * time.Minute).UnixMilli()
+				a.latest = map[string]int64{}
+				a.totals = map[string]int64{}
+				a.event = time.Now().Add(-time.Hour).UnixMilli()
 			}
 			last := a.event
 			for _, e := range events {
-				if e.Ts <= a.event || e.Ts > time.Now().Add(time.Minute).UnixMilli() || !slices.Contains([]string{"boot", "connectivityChange", "lowBattery", "kioskCrashLoop", "appUninstalled"}, e.Type) {
+				if e.Ts <= a.event || e.Ts > time.Now().Add(time.Minute).UnixMilli() || !slices.Contains(androidCodes, e.Type) {
 					continue
 				}
 				slog.Info("tablet.android", "device", d.Device, "action", e.Type, "occurred_ms", e.Ts)
+				a.latest[e.Type] = max(a.latest[e.Type], e.Ts)
+				a.totals[e.Type]++
 				last = max(last, e.Ts)
 			}
 			a.event = last
+			for _, code := range androidCodes {
+				fmt.Fprintf(&out, "tablet_android_events_total{device=%q,action=%q} %d\n", d.Device, code, a.totals[code])
+				if a.latest[code] > 0 {
+					fmt.Fprintf(&out, "tablet_android_event_timestamp_milliseconds{device=%q,action=%q} %d\n", d.Device, code, a.latest[code])
+				}
+			}
 		} else {
 			emit("mdm_events_up", 0)
 		}

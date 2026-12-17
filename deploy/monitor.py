@@ -36,4 +36,9 @@ source = dict(namespaceSelector=dict(matchLabels={'kubernetes.io/metadata.name':
 policy=dict(apiVersion='networking.k8s.io/v1',kind='NetworkPolicy',metadata=dict(name=name),
     spec=dict(podSelector=dict(matchLabels=labels),policyTypes=['Ingress'],
               ingress=[{'from':[source],'ports':[dict(protocol='TCP',port=9118)]}]))
+# The HMI namespace denies egress by default. Permit only the fixed tablet /32s.
+# Standard NetworkPolicy has no ICMP port selector.
+if not central:
+    policy['spec'].update(policyTypes=['Ingress','Egress'],egress=[
+        {'to':[dict(ipBlock=dict(cidr=d['ip']+'/32')) for d in targets]}])
 print(json.dumps(dict(apiVersion='v1',kind='List',items=[policy,service,deployment])))

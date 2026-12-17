@@ -48,3 +48,16 @@ func TestMDM(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestRelay(t *testing.T) {
+	old := client.Transport
+	defer func() { client.Transport = old }()
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		body := `{"status":"success","data":{"result":[{"metric":{"device":"tablet-1","action":"boot"},"value":[1,"1000"]},{"metric":{"device":"tablet-1","action":"private"},"value":[1,"1000"]}]}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	seen := map[string]int64{}
+	if !mirror(map[string]bool{"tablet-1": true}, seen) || len(seen) != 1 || seen["tablet-1/boot"] != 1000 {
+		t.Fatal(seen)
+	}
+}
