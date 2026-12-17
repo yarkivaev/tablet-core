@@ -13,6 +13,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Copy this dependency-free Android adapter into each release. Call sync on a serial worker. */
 public final class TabletRegistry {
+    private boolean telemetry;
+    private int failures;
     private final SharedPreferences store;
     private final String base;
     private final String app;
@@ -98,6 +100,16 @@ public final class TabletRegistry {
                     .put("apk", version).put("width", width).put("height", height).put("localIp", localAddress());
                 if (!enroll) body.put("screen", screen).put("responsive", true).put("applied", applied == null ? 0 : Integer.parseInt(applied));
                 if (!enroll && report != null) {
+                    if (telemetry) {
+                        JSONObject stats = new JSONObject();
+                        for (String key : new String[]{"events", "pending", "loadMs", "phase"}) {
+                            String value = report.get(key);
+                            if (value != null && value.length() <= 768) stats.put(key, value);
+                        }
+                        stats.put("errors", failures);
+                        body.put("telemetry", stats);
+                        body.put("responsive", !"false".equals(report.get("responsive")));
+                    }
                     body.put("apk", version).put("ready", "true".equals(report.get("ready")));
                     for (String key : new String[]{"command","outcome","build"}) {
                         body.put(key, report.get(key));
@@ -111,6 +123,13 @@ public final class TabletRegistry {
                 }
             }
             int status = c.getResponseCode();
+            if (status >= 200 && status < 300) {
+                if (telemetry && !enroll && !pending && status == 200) {
+                    failures = 0;
+                    state.put("reported", "true");
+                }
+                telemetry = "1".equals(c.getHeaderField("X-Tablet-Telemetry"));
+            }
             if (pending && status == 410) {
                 // Expiration is distinct from explicit rejection or revocation (401).
                 save(store.edit().clear());
@@ -146,6 +165,9 @@ public final class TabletRegistry {
             return state;
         } catch (JSONException | RuntimeException e) {
             throw new IOException("Invalid registry response", e);
+        } catch (IOException failure) {
+            failures = Math.min(100000, failures + 1);
+            throw failure;
         } finally {
             c.disconnect();
         }

@@ -47,10 +47,11 @@ type configuration struct {
 	Revision int      `json:"revision"`
 }
 type registry struct {
-	admin string
-	proxy *forwardAuth
-	db    *sql.DB
-	now   func() time.Time
+	observations observations
+	admin        string
+	proxy        *forwardAuth
+	db           *sql.DB
+	now          func() time.Time
 }
 
 //go:embed web/*
@@ -117,6 +118,7 @@ func (s *registry) routes() http.Handler {
 	mux.HandleFunc("GET /metrics", s.metrics)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Tablet-Telemetry", "1")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
@@ -318,6 +320,7 @@ func (s *registry) reload(w http.ResponseWriter, r *http.Request) {
 
 func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	var sample struct {
+		Telemetry                    *reportStats
 		Screen, Action               string
 		APK, Build, Command, Outcome string
 		Ready                        bool
@@ -328,7 +331,7 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &sample) {
 			return
 		}
-		if !version.MatchString(sample.APK) || !version.MatchString(sample.Build) ||
+		if !sample.Telemetry.valid() || !version.MatchString(sample.APK) || !version.MatchString(sample.Build) ||
 			sample.Ready && sample.Build == "" || len(sample.Command) > 48 ||
 			!slices.Contains([]string{"", "form", "dirty", "sending", "unknown", "loading", "done", "error"}, sample.Outcome) ||
 			sample.Outcome == "done" && !sample.Ready || sample.Applied < 0 || !name.MatchString(sample.Screen) || sample.Responsive == nil || sample.Action != "" && !name.MatchString(sample.Action) {
@@ -375,8 +378,8 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(202)
 		return
 	}
-	if sample.Action != "" {
-		slog.Info("tablet.action", "device", cfg.Device, "screen", sample.Screen, "action", sample.Action)
+	if sample.Responsive != nil {
+		s.observations.record(cfg, sample.Screen, sample.Action, sample.Ready, sample.Telemetry)
 	}
 	cfg.defaultServer()
 	reply(w, 200, cfg)
@@ -396,6 +399,7 @@ func (s *registry) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, d := range snapshot {
+		s.observations.write(w, d)
 		online := d.Online
 		fmt.Fprintf(w, "tablet_online{device=%q} %d\n", d.Device, bit(online))
 		if online {

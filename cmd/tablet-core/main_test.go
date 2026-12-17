@@ -50,6 +50,14 @@ func TestLifecycle(t *testing.T) {
 	if !strings.Contains(metrics, `tablet_screen_active{device="display-1",screen="overview"} 1`) || strings.Contains(metrics, token) {
 		t.Fatal("invalid metrics")
 	}
+	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"events":"form,save","loadMs":"125","pending":"2","phase":"sending","errors":3}}`, 200)
+	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"events":"private_data"}}`, 400)
+	metrics = call("GET", "/metrics", "admin", "", 200)
+	for _, line := range []string{`tablet_events_total{device="display-1",action="save"} 1`, `tablet_load_seconds{device="display-1"} 0.125`, `tablet_pending_writes{device="display-1"} 2`} {
+		if !strings.Contains(metrics, line) {
+			t.Fatal(metrics)
+		}
+	}
 	now = now.Add(90 * time.Second)
 	metrics = call("GET", "/metrics", "admin", "", 200)
 	if strings.Contains(metrics, "screen") || !strings.Contains(metrics, `tablet_online{device="display-1"} 0`) {
