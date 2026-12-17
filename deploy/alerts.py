@@ -1,5 +1,6 @@
 """Provision only the dedicated tablet group. No changes to shared receivers or default policy."""
 import json, sys, subprocess
+from collections import defaultdict
 folder='tablet-fleet-health'
 group='tablet-fleet'
 rules=[]
@@ -31,6 +32,26 @@ rule('storage','Свободно меньше 500 МиБ','max by(device)(tablet
 rule('wifi','Слабый сигнал Wi-Fi','max by(device)((tablet_wifi_rssi_dbm < bool -75) and on(device) (time()-tablet_mdm_last_seen_seconds < 900))',14,'10m')
 rule('sources','Пропал источник метрик планшетов','(count(count by(source)(tablet_probe_up)) < bool 2) + (absent(tablet_mdm_up) or vector(0))',33,'3m','critical','Alerting')
 
+# Minimize the number of simultaneous SQLite transactions in shared Grafana.
+# Evaluate each duration class once. Keep the operator-facing condition on each
+# alert instance and omit normal per-device series from Grafana state history.
+checks=rules
+rules=[]
+groups=defaultdict(list)
+for check in checks:
+    critical=check['labels']['severity']=='critical'
+    bucket='critical' if critical else 'hardware' if check['for']=='10m' else 'service'
+    message=json.dumps(check['title'],ensure_ascii=False)
+    expr=check['data'][0]['model']['expr']
+    groups[bucket].append(f'label_replace((({expr}) > 0), "reason", {message}, "device", ".*")')
+for bucket,title,delay,severity,panel in [
+    ('critical','Связь и питание','2m','critical',2),
+    ('service','Сеть и работа приложения','3m','warning',26),
+    ('hardware','Состояние оборудования','10m','warning',17)]:
+    query=' or '.join(groups[bucket])+' or vector(0)'
+    rule(bucket+'-group',title,query,panel,delay,severity)
+    rules[-1]['annotations']['summary']='{{ $labels.reason }} · {{ $labels.device }} {{ $labels.source }}'
+
 def api(method,path,payload=None):
     command=['kubectl','--context','central','-n','scada-monitor','exec','-i','deploy/grafana','-c','grafana','--','sh','-c',
         'curl -sS -w "\\n%{http_code}" -u "$GF_SECURITY_ADMIN_USER:$GF_SECURITY_ADMIN_PASSWORD" -H "Content-Type: application/json" -X "$1" '+('--data-binary @- ' if payload is not None else '')+'"http://127.0.0.1:3000/api/$2"', 'grafana',method,path]
@@ -46,7 +67,7 @@ if __name__=='__main__':
             api('POST','folders',dict(title='Планшеты',uid=folder))
         path='v1/provisioning/folder/'+folder+'/rule-groups/'+group
         existing=api('GET',path)
-        if existing and not {r['uid'] for r in existing['rules']} <= {r['uid'] for r in rules}:
+        if existing and not {r['uid'] for r in existing['rules']} <= {r['uid'] for r in rules+checks}:
             raise RuntimeError('Unexpected rules in group')
         api('PUT',path,body)
         actual=api('GET',path)
