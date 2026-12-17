@@ -114,6 +114,7 @@ func (s *registry) routes() http.Handler {
 	mux.HandleFunc("PUT /v1/admin/devices/{id}", s.assign)
 	mux.HandleFunc("DELETE /v1/admin/devices/{id}", s.revoke)
 	mux.HandleFunc("GET /v1/me", s.report)
+	mux.HandleFunc("POST /v1/verify", s.verifyProof)
 	mux.HandleFunc("POST /v1/heartbeat", s.report)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +381,14 @@ func (s *registry) report(w http.ResponseWriter, r *http.Request) {
 	}
 	if sample.Responsive != nil {
 		s.observations.record(cfg, sample.Screen, sample.Action, sample.Ready, sample.Telemetry)
+	}
+	if r.Header.Get("X-Tablet-Signing") == "v1" {
+		var key string
+		if err := s.db.QueryRowContext(r.Context(), "SELECT proof_key FROM tablet_installations WHERE token_hash=$1 AND device=$2 AND revision=$3", hash(token), cfg.Device, cfg.Revision).Scan(&key); err != nil {
+			storageError(w, err)
+			return
+		}
+		w.Header().Set("X-Tablet-Signing", key)
 	}
 	cfg.defaultServer()
 	reply(w, 200, cfg)

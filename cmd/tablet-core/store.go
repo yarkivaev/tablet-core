@@ -25,6 +25,7 @@ const schema = `CREATE TABLE IF NOT EXISTS tablet_installations (
  OR (device IS NOT NULL AND code_hash IS NULL AND profile IS NOT NULL))
 );
 ALTER TABLE tablet_installations
+ ADD COLUMN IF NOT EXISTS proof_key text DEFAULT (gen_random_uuid()::text || gen_random_uuid()::text),
  ADD COLUMN IF NOT EXISTS request_id text DEFAULT gen_random_uuid()::text,
  ADD COLUMN IF NOT EXISTS requested timestamptz NOT NULL DEFAULT now(),
  ADD COLUMN IF NOT EXISTS hardware jsonb NOT NULL DEFAULT '{}',
@@ -39,6 +40,7 @@ ALTER TABLE tablet_installations
  ADD COLUMN IF NOT EXISTS ready boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS confirmed timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS pending_request_id ON tablet_installations (request_id) WHERE device IS NULL;
+CREATE TABLE IF NOT EXISTS tablet_used_proofs (mac text PRIMARY KEY, expires timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS tablet_forms (app text PRIMARY KEY, definition jsonb NOT NULL)`
 
 func openDB(dsn string) (*sql.DB, error) {

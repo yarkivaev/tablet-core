@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// gateway verifies browser sessions with Authelia. Only the exact three device
+// gateway verifies browser sessions with Authelia. Only the listed device
 // endpoints accept unauthenticated transport (me and heartbeat require a token).
 func (s *registry) gateway(verify string) http.Handler {
 	client := &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -31,7 +31,7 @@ func (s *registry) gateway(verify string) http.Handler {
 			r.Header.Del(name)
 		}
 		switch r.URL.Path {
-		case "/tablets/v1/enroll", "/tablets/v1/me", "/tablets/v1/heartbeat", "/tablets/metrics":
+		case "/tablets/v1/enroll", "/tablets/v1/me", "/tablets/v1/heartbeat", "/tablets/v1/verify", "/tablets/metrics":
 			next.ServeHTTP(w, r)
 			return
 		}
