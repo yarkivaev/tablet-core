@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,9 +12,12 @@ import (
 )
 
 type reportStats struct {
-	Events, Pending, LoadMs, Phase string
-	Errors                         int
+	Events, Pending, LoadMs, Phase, Journal string
+	Errors                                  int
 }
+
+// Counts, kind, failure class, attempts, status and creation time only.
+var journalPattern = regexp.MustCompile(`^[0-9]{1,8}/[0-9]{1,8}/(respond|retag)/(legacy|conflict|refused|network|retry|unconfirmed)/[0-9]{1,8}/(0|[45][0-9]{2})/[0-9]{13}$`)
 
 var codes = []string{"start", "form", "input", "save", "cancel", "api_error", "js_error", "flutter_error", "webview_error", "stall", "android_error", "registry_error", "opened"}
 
@@ -27,6 +31,9 @@ func number(v string) int {
 func (r *reportStats) valid() bool {
 	if r == nil {
 		return true
+	}
+	if r.Journal != "" && !journalPattern.MatchString(r.Journal) {
+		return false
 	}
 	if len(r.Events) > 768 || r.Errors < 0 || r.Errors > 100000 || !slices.Contains([]string{"", "form", "dirty", "sending", "idle", "unknown"}, r.Phase) {
 		return false
@@ -85,6 +92,9 @@ func (o *observations) record(c configuration, screen, action string, ready bool
 		slog.Info("tablet.action", "device", c.Device, "app", c.App, "screen", screen, "action", code, "count", n)
 	}
 	inc(action, 1)
+	if r != nil && r.Journal != "" && r.Journal != a.Last.Journal {
+		slog.Info("tablet.recovery", "device", c.Device, "journal", r.Journal)
+	}
 	a.Last = reportStats{}
 	if r != nil {
 		a.Last = *r

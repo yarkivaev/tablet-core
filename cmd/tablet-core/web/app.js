@@ -5,7 +5,7 @@ let key = "";
 let editing = false;
 let selected = null;
 let servers = {}, forms = {};
-let generation = 0;
+let generation = 0, watchUntil = 0;
 const screens = {
   hmi: "Экран машины",
   loading: "Загрузка HMI",
@@ -138,6 +138,14 @@ const outcomes = {
   sending: "Идёт отправка", unknown: "Состояние ввода неизвестно", loading: "Ждём готовности",
   error: "Ошибка обновления", done: "Обновление выполнено",
 };
+function recoveryDetails(journal) {
+  if (!journal) return "";
+  const [pending, review, kind, cause, attempts, status, created] = journal.split("/");
+  const reasons = {legacy:"старый формат", conflict:"конфликт версий", refused:"отказ сервера",
+    network:"ошибка сети", retry:"повторная отправка", unconfirmed:"нет подтверждения"};
+  const action = kind === "retag" ? "разметка" : "ответ на запрос";
+  return `До обработки в очереди ${pending}, на проверке ${review}. Старейшая запись • ${action}, ${new Date(+created).toLocaleString("ru-RU")}, ${reasons[cause]}${+status ? " HTTP " + status : ""}. Повторов с ошибкой • ${attempts}`;
+}
 function versions(d) {
   const target = d.options.target;
   const label = d.app === "scada" ? "JS" : "Flutter";
@@ -147,7 +155,10 @@ function versions(d) {
     target && "Ожидается " + target + (d.build && target !== d.build ? " · расхождение" : ""),
     d.online && (d.ready ? "Готов" : "Готовность не подтверждена"),
     d.confirmed && "Подтверждено " + new Date(d.confirmed).toLocaleString("ru-RU"),
-    outcomes[d.outcome],
+    d.outcome && !d.online ? "Последний статус • " + outcomes[d.outcome] : outcomes[d.outcome],
+    d.pendingWrites !== undefined && "Сейчас в очереди • " + d.pendingWrites,
+    d.outcome === "sending" && d.app === "scada" && d.online && d.pendingWrites === undefined && "Нет данных о размере очереди",
+    recoveryDetails(d.journal),
   ].filter(Boolean).join("\n");
 }
 function identity({info}) {
@@ -257,6 +268,7 @@ function render(data) {
       try {
         await request("/" + encodeURIComponent(d.device) + "/reload", "POST",
           {cursor: d.cursor, revision: d.revision});
+        watchUntil = Date.now() + 30000;
         await refresh();
       } catch (error) {
         el("sync").className = "fail";
@@ -358,9 +370,13 @@ el("assign").onsubmit = (e) => {
   change(false);
 };
 el("remove").onclick = () => change(true);
-setInterval(() => {
-  if (!el("registry").hidden) refresh();
-}, 5000);
+let nextPoll = 0, polling = false;
+setInterval(async () => {
+  if (polling || el("registry").hidden || (Date.now() >= watchUntil && Date.now() < nextPoll)) return;
+  polling = true;
+  try { await refresh(); }
+  finally { polling = false; nextPoll = Date.now() + 5000; }
+}, 1000);
 
 function appendField(f = {}) {
   const row = el("fieldTemplate").content.firstElementChild.cloneNode(true);

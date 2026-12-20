@@ -76,6 +76,8 @@ func storageError(w http.ResponseWriter, err error) {
 }
 
 type installation struct {
+	PendingWrites string `json:"pendingWrites,omitempty"`
+	Journal       string `json:"journal,omitempty"`
 	configuration
 	Cursor     string     `json:"cursor"`
 	Outcome    string     `json:"outcome"`
@@ -118,6 +120,15 @@ func (s *registry) list(w http.ResponseWriter, r *http.Request) {
 		storageError(w, err)
 		return
 	}
+	s.observations.Lock()
+	for i := range devices {
+		d := &devices[i]
+		if a := s.observations.Rows[d.Device]; d.Online && a != nil {
+			d.PendingWrites = a.Last.Pending
+			d.Journal = a.Last.Journal
+		}
+	}
+	s.observations.Unlock()
 	pending, err := s.requests(r)
 	if err != nil {
 		storageError(w, err)

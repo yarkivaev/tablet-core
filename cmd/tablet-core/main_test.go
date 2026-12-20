@@ -50,8 +50,13 @@ func TestLifecycle(t *testing.T) {
 	if !strings.Contains(metrics, `tablet_screen_active{device="display-1",screen="overview"} 1`) || strings.Contains(metrics, token) {
 		t.Fatal("invalid metrics")
 	}
-	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"events":"form,save","loadMs":"125","pending":"2","phase":"sending","errors":3}}`, 200)
+	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"events":"form,save","loadMs":"125","pending":"2","phase":"sending","journal":"2/1/retag/network/3/0/1797763000000","errors":3}}`, 200)
 	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"events":"private_data"}}`, 400)
+	call("POST", "/v1/heartbeat", token, `{"screen":"overview","responsive":true,"telemetry":{"journal":"operator input"}}`, 400)
+	devices := call("GET", "/v1/admin/devices", "admin", "", 200)
+	if !strings.Contains(devices, `"pendingWrites":"2"`) || !strings.Contains(devices, `"journal":"2/1/retag/network/3/0/1797763000000"`) {
+		t.Fatal(devices)
+	}
 	metrics = call("GET", "/metrics", "admin", "", 200)
 	for _, line := range []string{`tablet_events_total{device="display-1",action="save"} 1`, `tablet_load_seconds{device="display-1"} 0.125`, `tablet_pending_writes{device="display-1"} 2`} {
 		if !strings.Contains(metrics, line) {
@@ -59,6 +64,9 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	now = now.Add(90 * time.Second)
+	if strings.Contains(call("GET", "/v1/admin/devices", "admin", "", 200), "pendingWrites") {
+		t.Fatal("stale queue shown as live")
+	}
 	metrics = call("GET", "/metrics", "admin", "", 200)
 	if strings.Contains(metrics, "screen") || !strings.Contains(metrics, `tablet_online{device="display-1"} 0`) {
 		t.Fatal(metrics)
